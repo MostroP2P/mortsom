@@ -88,3 +88,17 @@ fn the_uri_names_the_service_and_the_relay() {
         connection.client_public_key()
     );
 }
+
+#[test]
+fn refuses_a_request_whose_signature_does_not_match_its_content() {
+    let connection = Connection::generate();
+    let uri = connection.uri(relay());
+    let event = Request::get_balance()
+        .to_event(&uri, Nip47Ciphers::NIP44V2)
+        .unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&event.as_json()).unwrap();
+    json["created_at"] = serde_json::json!(json["created_at"].as_u64().unwrap() + 1);
+    let forged = Event::from_json(json.to_string()).unwrap();
+
+    assert_eq!(connection.open(&forged).unwrap_err(), OpenError::Forged);
+}

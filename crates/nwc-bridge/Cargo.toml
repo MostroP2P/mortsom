@@ -24,4 +24,5 @@ nwc = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 nostr-sdk = { workspace = true, features = ["local-relay"] }

@@ -330,3 +330,154 @@ async fn the_detail_read_reports_where_the_reopened_trade_lands() {
     let state = a.observe_order_detail(&device(&ui), &order).await.unwrap();
     assert_eq!(state.raw_label, "waiting-payment");
 }
+
+/// With a wallet connected the app routes the seller to the wallet's pay
+/// form: the pay button and the order id, no QR. A live run read that form
+/// as no screen at all and timed out waiting for `taken`.
+fn taken_with_a_connected_wallet() -> FakeUi {
+    let ui = taken_form(OrderKind::Buy, "o1");
+    ui.on_tap(Ids::ORDER_TAKE_CONFIRM, &[Ids::PAY_NWC, PAY_ORDER_ID]);
+    ui
+}
+
+#[tokio::test]
+async fn the_connected_wallets_pay_form_is_a_seller_waiting_to_pay() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+    let before = ui.calls();
+
+    let state = a.observe_order(&device(&ui), &order).await.unwrap();
+
+    assert_eq!(state.state, OrderState::Taken);
+    assert_eq!(state.raw_label, "waiting-payment");
+    assert_eq!(
+        ui.calls(),
+        before,
+        "reading the form must not navigate away"
+    );
+}
+
+#[tokio::test]
+async fn a_reopened_trade_on_the_connected_wallets_pay_form_is_waiting_payment() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+    ui.present(&[Ids::NAV_TRADES, "trades.item.o1", Ids::APPBAR_BACK]);
+    ui.on_tap(Ids::APPBAR_BACK, &[Ids::ORDER_ADD_FAB]);
+    ui.on_tap_hide(Ids::APPBAR_BACK, &[Ids::PAY_NWC, PAY_ORDER_ID]);
+    ui.on_tap("trades.item.o1", &[Ids::PAY_NWC, PAY_ORDER_ID]);
+
+    let state = a.observe_order_detail(&device(&ui), &order).await.unwrap();
+
+    assert_eq!(state.state, OrderState::Taken);
+    assert_eq!(state.raw_label, "waiting-payment");
+}
+
+/// The wallet's pay form must still expose the hold invoice: without it the
+/// run cannot authorize the payment. Its absence is named, not mistaken for
+/// a screen that has to be reopened.
+#[tokio::test]
+async fn a_wallet_pay_form_without_its_invoice_readout_is_a_contract_failure() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+
+    let err = a
+        .pay_hold_invoice(&device(&ui), &order, PaymentPath::ExternalWallet)
+        .await
+        .unwrap_err();
+
+    assert!(err.to_string().contains("pay.invoice.text"), "{err}");
+    assert!(
+        !ui.calls().iter().any(|c| c.starts_with("tap pay.nwc")),
+        "{:?}",
+        ui.calls()
+    );
+}
+
+/// The wallet's pay form offers no cancel, and the trade reopens on it: a
+/// seller with a wallet connected has no way out before paying. That is
+/// the product's answer, named as such rather than as a screen the
+/// harness failed to find.
+#[tokio::test]
+async fn a_wallet_pay_form_without_a_cancel_is_a_product_failure() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+    ui.present(&[Ids::NAV_TRADES, "trades.item.o1", Ids::APPBAR_BACK]);
+    ui.on_tap(Ids::APPBAR_BACK, &[Ids::ORDER_ADD_FAB]);
+    ui.on_tap_hide(Ids::APPBAR_BACK, &[Ids::PAY_NWC, PAY_ORDER_ID]);
+    ui.on_tap("trades.item.o1", &[Ids::PAY_NWC, PAY_ORDER_ID]);
+
+    let err = a.cancel_payment(&device(&ui), &order).await.unwrap_err();
+
+    assert_eq!(
+        err.category,
+        mortsom_common::FailureCategory::Product,
+        "{err}"
+    );
+    assert!(err.to_string().contains("cancel"), "{err}");
+}
+
+#[tokio::test]
+async fn a_wallet_payment_ends_on_the_trade_detail() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+    ui.on_tap(Ids::PAY_NWC, &[Ids::ORDER_STATUS, Ids::ORDER_ID]);
+    ui.on_tap_hide(Ids::PAY_NWC, &[Ids::PAY_NWC, PAY_ORDER_ID]);
+    ui.label(Ids::ORDER_ID, "o1");
+
+    let outcome = a
+        .pay_with_connected_wallet(&device(&ui), &order)
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, mortsom_app_contract::WalletPayment::Paid);
+}
+
+#[tokio::test]
+async fn a_wallet_that_fails_leaves_the_seller_on_the_manual_pay_screen() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+    ui.on_tap(Ids::PAY_NWC, &[Ids::PAY_INVOICE_TEXT]);
+    ui.on_tap_hide(Ids::PAY_NWC, &[Ids::PAY_NWC]);
+
+    let outcome = a
+        .pay_with_connected_wallet(&device(&ui), &order)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        outcome,
+        mortsom_app_contract::WalletPayment::FellBackToManual
+    );
+}
+
+#[tokio::test]
+async fn a_wallet_payment_for_another_order_is_refused_before_pressing_pay() {
+    let ui = taken_form(OrderKind::Buy, "o2");
+    ui.on_tap(Ids::ORDER_TAKE_CONFIRM, &[Ids::PAY_NWC, PAY_ORDER_ID]);
+    ui.present(&[Ids::PAY_NWC, PAY_ORDER_ID]);
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+
+    assert!(
+        adapter()
+            .pay_with_connected_wallet(&device(&ui), &order)
+            .await
+            .is_err()
+    );
+    assert!(
+        !ui.calls().iter().any(|c| c == "tap pay.nwc"),
+        "{:?}",
+        ui.calls()
+    );
+}

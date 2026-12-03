@@ -2,6 +2,7 @@
 //! UI session. Every wait is bounded by the device's UI timeout.
 
 pub mod bond;
+pub mod connected_wallet;
 pub mod invoice;
 pub mod nav;
 pub mod onboarding;

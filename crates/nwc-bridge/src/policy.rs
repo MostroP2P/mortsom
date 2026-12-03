@@ -5,7 +5,7 @@
 //! up to the run's per-order cap. Injected faults pre-empt both. Every
 //! request is logged with how it was disposed of.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use mortsom_scenario_kit::app_wallet::{
     WalletDisposition, WalletFault, WalletMethod, WalletRequest,
@@ -48,6 +48,7 @@ pub struct Policy {
     authorized: BTreeMap<String, u64>,
     faults: BTreeMap<WalletMethod, VecDeque<WalletFault>>,
     log: Vec<WalletRequest>,
+    claimed: BTreeSet<String>,
 }
 
 impl Policy {
@@ -59,12 +60,19 @@ impl Policy {
             authorized: BTreeMap::new(),
             faults: BTreeMap::new(),
             log: Vec::new(),
+            claimed: BTreeSet::new(),
         }
     }
 
     /// Allows one payment of `hash` for at most `max_sats`.
     pub fn authorize(&mut self, hash: &str, max_sats: u64) {
         self.authorized.insert(hash.to_ascii_lowercase(), max_sats);
+    }
+
+    /// Withdraws an authorization not yet used: the step that gave it ended
+    /// without the wallet paying, so nothing may pay it later.
+    pub fn revoke(&mut self, hash: &str) {
+        self.authorized.remove(&hash.to_ascii_lowercase());
     }
 
     /// Queues `fault` for the next request of `method`.
@@ -124,6 +132,17 @@ impl Policy {
         let verdict = refusal(NOT_IMPLEMENTED, "method not offered by this wallet".into());
         let entry = self.log(WalletMethod::Other, None, None, &verdict);
         (verdict, entry)
+    }
+
+    /// Records that an order handed in the invoice with `hash`; false when
+    /// one already had.
+    pub fn claim(&mut self, hash: &str) -> bool {
+        self.claimed.insert(hash.to_ascii_lowercase())
+    }
+
+    /// Whether an order already handed in the invoice with `hash`.
+    pub fn is_claimed(&self, hash: &str) -> bool {
+        self.claimed.contains(&hash.to_ascii_lowercase())
     }
 
     /// Records the hash of the invoice the node issued for `entry`.

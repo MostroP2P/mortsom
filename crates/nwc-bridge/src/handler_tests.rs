@@ -217,3 +217,10 @@ fn unknown_error_names_read_other() {
     assert_eq!(error_code("RESTRICTED"), ErrorCode::Restricted);
     assert_eq!(error_code("nonsense"), ErrorCode::Other);
 }
+
+#[test]
+fn only_whole_sats_are_an_amount_a_payment_can_be_judged_by() {
+    assert_eq!(whole_sats(1_000_000), Some(1_000));
+    assert_eq!(whole_sats(0), Some(0));
+    assert_eq!(whole_sats(1_500), None);
+}

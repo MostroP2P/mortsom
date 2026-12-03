@@ -120,8 +120,16 @@ pub trait AppWallet: Send + Sync {
     /// most `max_sats`. Any other `pay_invoice` is refused `RESTRICTED`, so
     /// the app can never spend what the run did not reserve.
     fn authorize_payment(&self, payment_hash: &str, max_sats: u64);
+    /// Withdraws an authorization the wallet has not used: the step that
+    /// gave it ended without the wallet paying.
+    fn revoke_payment(&self, payment_hash: &str);
     /// The next request of `method` meets `fault` instead of the node.
     fn inject(&self, method: WalletMethod, fault: WalletFault);
     /// Every request so far, in arrival order.
     fn requests(&self) -> Vec<WalletRequest>;
+    /// Records that an order handed in the invoice with `payment_hash`;
+    /// false when one already had, so no invoice pays out twice.
+    fn claim_invoice(&self, payment_hash: &str) -> bool;
+    /// Whether an order already handed in the invoice with `payment_hash`.
+    fn is_claimed(&self, payment_hash: &str) -> bool;
 }

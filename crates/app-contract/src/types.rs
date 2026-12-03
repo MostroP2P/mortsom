@@ -250,6 +250,17 @@ pub struct PaymentHandoff {
     pub invoice: Option<Secret>,
 }
 
+/// What the app did once asked to pay from its connected wallet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WalletPayment {
+    /// The app saw the daemon take the escrow and moved on to the trade.
+    Paid,
+    /// The app gave up on its wallet and now offers the invoice to be paid
+    /// by hand, still on the same order's pay screen.
+    FellBackToManual,
+}
+
 /// Which path the app used to pay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

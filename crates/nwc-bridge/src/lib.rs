@@ -10,6 +10,7 @@
 pub mod backend;
 pub mod handler;
 pub mod policy;
+pub mod seen;
 pub mod transport;
 
 use std::sync::{Arc, Mutex};
@@ -20,10 +21,11 @@ use mortsom_common::Secret;
 use mortsom_scenario_kit::app_wallet::{AppWallet, WalletFault, WalletMethod, WalletRequest};
 use nostr_sdk::prelude::{Client, ClientNotification, Event, Filter, Kind, RelayUrl, Timestamp};
 use thiserror::Error;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::backend::WalletBackend;
 use crate::policy::Policy;
+use crate::seen::Seen;
 use crate::transport::Connection;
 
 /// Why the service could not start. Never carries key material.
@@ -145,6 +147,18 @@ impl AppWallet for NwcBridge {
     fn requests(&self) -> Vec<WalletRequest> {
         lock(&self.policy).requests()
     }
+
+    fn claim_invoice(&self, payment_hash: &str) -> bool {
+        lock(&self.policy).claim(payment_hash)
+    }
+
+    fn is_claimed(&self, payment_hash: &str) -> bool {
+        lock(&self.policy).is_claimed(payment_hash)
+    }
+
+    fn revoke_payment(&self, payment_hash: &str) {
+        lock(&self.policy).revoke(payment_hash);
+    }
 }
 
 impl Drop for NwcBridge {
@@ -177,9 +191,14 @@ async fn connect(url: &RelayUrl, timeout: Duration) -> Result<Client, String> {
         .unwrap_or_else(|| "not connected".into()))
 }
 
+/// How many request ids are remembered to drop a relay's replays.
+const SEEN_CAPACITY: usize = 1024;
+
 /// Serves requests until aborted. Each request runs on its own task: a
 /// hold invoice's payment stays open until the trade releases it, and must
-/// not hold up the next request.
+/// not hold up the next request. The tasks belong to the loop, so aborting
+/// it aborts them too; a payment the node already took is left to the node,
+/// which the run observes. A request seen before is not answered again.
 async fn serve(
     client: Client,
     connection: Arc<Connection>,
@@ -187,11 +206,17 @@ async fn serve(
     policy: Arc<Mutex<Policy>>,
 ) {
     let mut notifications = client.notifications();
+    let mut seen = Seen::new(SEEN_CAPACITY);
+    let mut tasks = JoinSet::new();
     while let Some(notification) = notifications.next().await {
+        while tasks.try_join_next().is_some() {}
         let ClientNotification::Event { event, .. } = notification else {
             continue;
         };
-        tokio::spawn(respond(
+        if !seen.first_time(event.id) {
+            continue;
+        }
+        tasks.spawn(respond(
             client.clone(),
             Arc::clone(&connection),
             Arc::clone(&backend),

@@ -18,5 +18,5 @@ pub use states::OrderState;
 pub use types::{
     AppOrderState, AppProfile, BondClaim, CancelOutcome, FiatAmount, Identity, InvoiceSubmission,
     OrderDraft, OrderKind, OrderPrice, OrderReference, PaymentHandoff, PaymentPath,
-    TestEnvironment, VisibleOrder, WalletConnection,
+    TestEnvironment, VisibleOrder, WalletConnection, WalletPayment,
 };

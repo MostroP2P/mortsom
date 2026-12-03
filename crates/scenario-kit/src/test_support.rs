@@ -281,6 +281,17 @@ pub struct LoggedWallet {
     pub log: Mutex<Vec<crate::app_wallet::WalletRequest>>,
     /// Authorizations it was given.
     pub authorized: Mutex<Vec<(String, u64)>>,
+    /// Invoices an order handed in.
+    pub claimed: Mutex<std::collections::BTreeSet<String>>,
+    /// Authorizations withdrawn.
+    pub revoked: Mutex<Vec<String>>,
+    /// Faults it was told to inject.
+    pub injected: Mutex<
+        Vec<(
+            crate::app_wallet::WalletMethod,
+            crate::app_wallet::WalletFault,
+        )>,
+    >,
 }
 
 impl crate::app_wallet::AppWallet for LoggedWallet {
@@ -290,8 +301,35 @@ impl crate::app_wallet::AppWallet for LoggedWallet {
             .unwrap_or_else(|p| p.into_inner())
             .push((payment_hash.to_owned(), max_sats));
     }
-    fn inject(&self, _: crate::app_wallet::WalletMethod, _: crate::app_wallet::WalletFault) {}
+    fn revoke_payment(&self, payment_hash: &str) {
+        self.revoked
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(payment_hash.to_owned());
+    }
+    fn inject(
+        &self,
+        method: crate::app_wallet::WalletMethod,
+        fault: crate::app_wallet::WalletFault,
+    ) {
+        self.injected
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((method, fault));
+    }
     fn requests(&self) -> Vec<crate::app_wallet::WalletRequest> {
         self.log.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+    fn claim_invoice(&self, payment_hash: &str) -> bool {
+        self.claimed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(payment_hash.to_owned())
+    }
+    fn is_claimed(&self, payment_hash: &str) -> bool {
+        self.claimed
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(payment_hash)
     }
 }

@@ -57,7 +57,10 @@ async fn pay(
     // payer prices: never one a run reserved, so it reads as unreadable.
     let amount = match params.amount {
         Some(_) => None,
-        None => amount_msats_of(&invoice).ok().flatten().map(|m| m / 1000),
+        None => amount_msats_of(&invoice)
+            .ok()
+            .flatten()
+            .and_then(whole_sats),
     };
     let (verdict, entry) = lock(policy).admit_payment(hash.as_deref(), amount);
     if verdict != Verdict::Serve {
@@ -165,6 +168,12 @@ async fn balance(
         ),
         Err(detail) => node_failure(method, policy, entry, ErrorCode::Internal, detail),
     }
+}
+
+/// `msats` in sats, or `None` when it is not a whole number of them: a
+/// fraction would otherwise be rounded down under the authorized amount.
+pub fn whole_sats(msats: u64) -> Option<u64> {
+    msats.is_multiple_of(1000).then_some(msats / 1000)
 }
 
 fn node_failure(

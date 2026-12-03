@@ -18,6 +18,9 @@ pub enum OpenError {
     /// From a key other than the connected app's.
     #[error("request from a key that is not connected")]
     Stranger,
+    /// Its signature does not match its content.
+    #[error("request signature does not verify")]
+    Forged,
     /// Could not be decrypted or parsed.
     #[error("request could not be read")]
     Unreadable,
@@ -79,6 +82,7 @@ impl Connection {
         if event.pubkey != self.client.public_key() {
             return Err(OpenError::Stranger);
         }
+        event.verify().map_err(|_| OpenError::Forged)?;
         let cipher = cipher_of(event);
         let plain = cipher
             .decrypt(self.service.secret_key(), &event.pubkey, &event.content)

@@ -143,3 +143,33 @@ fn queries_are_served_unless_a_fault_waits_and_unknown_methods_are_refused() {
     );
     assert_eq!(code_of(&policy.refuse_unknown().0), Some(NOT_IMPLEMENTED));
 }
+
+#[test]
+fn an_invoice_is_claimed_once_whatever_the_case_of_its_hash() {
+    let mut policy = Policy::new(1_000);
+
+    assert!(!policy.is_claimed("AB"));
+    assert!(policy.claim("ab"));
+    assert!(policy.is_claimed("AB"));
+    assert!(!policy.claim("AB"));
+}
+
+#[test]
+fn a_revoked_authorization_pays_nothing() {
+    let mut policy = Policy::new(1_000);
+    policy.authorize("AA", 100);
+
+    policy.revoke("aa");
+
+    let (verdict, _) = policy.admit_payment(Some("aa"), Some(100));
+    assert!(
+        matches!(
+            verdict,
+            Verdict::Answer {
+                code: RESTRICTED,
+                ..
+            }
+        ),
+        "{verdict:?}"
+    );
+}
