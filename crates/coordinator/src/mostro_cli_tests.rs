@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 fn discovery_document(commands: Value) -> String {
     serde_json::json!({
@@ -76,10 +75,29 @@ fn a_cli_without_a_reply_budget_keeps_its_default() {
 }
 
 /// A shell script standing in for the executable: it prints `stdout`.
+/// Writes an executable that prints `stdout`.
+///
+/// A child process writes it, never this one: a file this process holds
+/// open for writing is inherited by any process another test thread forks
+/// meanwhile, and executing it then fails with `ETXTBSY` (`Text file
+/// busy`) until that child execs. Written elsewhere, nothing here holds it.
 fn fake_cli(dir: &Path, stdout: &str) -> PathBuf {
+    use std::io::Write as _;
+
     let path = dir.join("fake-mostro-cli");
-    std::fs::write(&path, format!("#!/bin/sh\ncat <<'EOF'\n{stdout}\nEOF\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut writer = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(&path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    writer
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("#!/bin/sh\ncat <<'EOF'\n{stdout}\nEOF\n").as_bytes())
+        .unwrap();
+    assert!(writer.wait().unwrap().success());
     path
 }
 
