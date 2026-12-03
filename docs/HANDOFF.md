@@ -3,7 +3,21 @@
 Read [spec.md](../spec.md) first; it is normative. This file says where the work is and what comes next.
 Repository content is English; the operator conversation is Spanish.
 
-## Where things stand (2026-10-18)
+## Where things stand (2026-12-03)
+
+**The connected-wallet family (spec 8.9) is implemented and ran live on Linux: 2 of 7 pass, the rest are
+blocked by the app.** Each actor's app connects to an in-stack NIP-47 service (`crates/nwc-bridge`) backed
+by its LND node, which pays only what a scenario authorized. The fallback scenarios pass
+(`nwc_payment_refused_then_manual`, `nwc_wallet_unreachable_then_manual`). Every scenario that pays the
+escrow through the wallet stops because the wallet pay screen exposes no invoice (MostroP2P/app#953).
+`nwc_cancel_payment` stops because that screen offers no cancel (MostroP2P/app#954). Re-run the family once
+those land: `mortsom run <scenario>` one at a time, since the family needs a run of its own. Run ids are in
+[the acceptance ledger](acceptance-ledger.md).
+
+The stack on this host is unbonded (daemon `4c2fdda3…`, image `git-d9b2ed7`). No recovery journal is
+pending.
+
+## Where things stood (2026-10-18)
 
 **The anti-abuse bond family (spec 8.8) is implemented and ran live on Linux: 14 of 15 pass.** The
 fifteenth, `taker_bond_expires_unpaid`, fails on the app: a taker's lapsed bond stays in My Trades

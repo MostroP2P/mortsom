@@ -4,6 +4,32 @@ One row per scenario and platform. A cell is **accepted** only after a live run 
 proves the assertions in [spec.md](../spec.md) section 2 and finishes verified cleanup. Builds, unit tests,
 onboarding, identity probes, cancellation diagnostics and skipped cases never count.
 
+**Connected wallet (NWC) family, first live run 2026-12-03 on Linux** (spec 8.9):
+- **Setup:**
+  - App `main` at `0293bd44`, connected to one in-stack NWC service per actor (`mortsom-nwc-bridge`) backed by that actor's LND node.
+  - mostrod image `git-d9b2ed7`, bond off (daemon `4c2fdda3…`).
+  - Mortsom at this change.
+- **Result: 2 passed, 3 failed, 2 not run.** Every failure and both skips are on the app:
+  - The wallet pay screen's `pay.invoice.text`, and the wallet's `invoice.nwc.text`, sit on a zero-size node that no accessibility tree carries (MostroP2P/app#953). The run cannot authorize a hold invoice it cannot read, so no scenario pays the escrow through the wallet yet.
+  - The seller who made the order gets no cancel on the wallet pay screen, and reopening the trade lands on it again (MostroP2P/app#954).
+- Filed from the same review: the fallback to manual payment says nothing about why (MostroP2P/app#955), the balance is never refreshed (MostroP2P/app#956), and the contract document omits the NWC identifiers (MostroP2P/app#957). The response correlation (MostroP2P/app#698) and plain-text secret storage (MostroP2P/app#689) were already open.
+- **Web does not apply:** the app's Web build has no NWC wallet.
+
+| Scenario | Linux run 2026-12-03 |
+|---|---|
+| `nwc_payment_refused_then_manual` | `20261203T142403Z-799df0133663` |
+| `nwc_wallet_unreachable_then_manual` | `20261203T142621Z-836a900f91f6` |
+| `nwc_invoice_fails_then_manual` | **fails** on the app at funding, `20261203T143536Z-114a1381039d`: the wallet fallback for the buyer invoice passed, and Alice's wallet pay screen then exposed no invoice (MostroP2P/app#953) |
+| `nwc_happy_sell` | **fails** on the app, `20261203T135918Z-7ffc93d0c6af` (before the adapter learnt the wallet pay screen; the same screen has no invoice, MostroP2P/app#953) |
+| `nwc_cancel_payment` | **fails** on the app, `20261203T143910Z-077e735e3f55`: no cancel on the wallet pay screen (MostroP2P/app#954) |
+| `nwc_happy_buy` | not run: blocked by MostroP2P/app#953 |
+| `nwc_wallet_survives_restart` | not run: blocked by MostroP2P/app#953 |
+
+Earlier attempts the same day found three harness defects, fixed in this change:
+- Bootstrap read the wallet disconnected while the app was still connecting (`20261203T113722Z-1da806387eeb`).
+- The buyer-invoice step waited for `trade.addInvoice` after the app had handed in its wallet's invoice at the take (`20261203T141259Z-d963df48ae31`).
+- `nwc_invoice_fails_then_manual` set its fault after the take, so it never fired (`20261203T142909Z-a07a0a344a5a`).
+
 **Bond family, first live run 2026-10-18 on Linux** (spec 8.8):
 - **Setup:**
   - App PR MostroP2P/app#846, head `0c1100c2`, app 2.0.17.
