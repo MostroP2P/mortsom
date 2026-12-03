@@ -96,7 +96,7 @@ impl WalletBackend for LndBackend {
             .map_err(|e| e.to_string())?;
         Ok(Paid {
             preimage: paid.preimage,
-            fees_msats: paid.fees_paid_sats.saturating_mul(1000),
+            fees_msats: paid.fees_paid_msats,
         })
     }
 }

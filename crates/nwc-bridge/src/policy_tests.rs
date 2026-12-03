@@ -90,8 +90,8 @@ fn a_silent_fault_applies_to_one_request_only() {
     let mut policy = Policy::new(5_000);
     policy.inject(WalletMethod::MakeInvoice, WalletFault::Silent);
 
-    assert_eq!(policy.admit_invoice(1_000).0, Verdict::Silence);
-    assert_eq!(policy.admit_invoice(1_000).0, Verdict::Serve);
+    assert_eq!(policy.admit_invoice(1_000, false).0, Verdict::Silence);
+    assert_eq!(policy.admit_invoice(1_000, false).0, Verdict::Serve);
     assert_eq!(
         policy.requests()[0].disposition,
         WalletDisposition::Silenced
@@ -102,18 +102,21 @@ fn a_silent_fault_applies_to_one_request_only() {
 fn issues_invoices_only_within_the_cap() {
     let mut policy = Policy::new(5_000);
 
-    assert_eq!(code_of(&policy.admit_invoice(0).0), Some(QUOTA_EXCEEDED));
     assert_eq!(
-        code_of(&policy.admit_invoice(5_001).0),
+        code_of(&policy.admit_invoice(0, false).0),
         Some(QUOTA_EXCEEDED)
     );
-    assert_eq!(policy.admit_invoice(5_000).0, Verdict::Serve);
+    assert_eq!(
+        code_of(&policy.admit_invoice(5_001, false).0),
+        Some(QUOTA_EXCEEDED)
+    );
+    assert_eq!(policy.admit_invoice(5_000, false).0, Verdict::Serve);
 }
 
 #[test]
 fn records_the_issued_hash_and_node_failures() {
     let mut policy = Policy::new(5_000);
-    let (_, issued) = policy.admit_invoice(1_000);
+    let (_, issued) = policy.admit_invoice(1_000, false);
     policy.authorize(HASH, 1_000);
     let (_, paid) = policy.admit_payment(Some(HASH), Some(1_000));
 
@@ -171,5 +174,17 @@ fn a_revoked_authorization_pays_nothing() {
             }
         ),
         "{verdict:?}"
+    );
+}
+
+#[test]
+fn an_invoice_by_description_hash_is_refused_unless_a_fault_comes_first() {
+    let mut policy = Policy::new(5_000);
+    policy.inject(WalletMethod::MakeInvoice, WalletFault::Silent);
+
+    assert_eq!(policy.admit_invoice(1_000, true).0, Verdict::Silence);
+    assert_eq!(
+        code_of(&policy.admit_invoice(1_000, true).0),
+        Some(NOT_IMPLEMENTED)
     );
 }

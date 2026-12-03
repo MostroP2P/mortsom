@@ -149,8 +149,12 @@ pub enum LndPaymentState {
 pub struct LndPayment {
     /// Payment hash, hex.
     pub hash: String,
-    /// Routing fees actually paid, in sats.
+    /// Routing fees actually paid, in sats, rounded up: what accounting
+    /// charges.
     pub fees_paid_sats: u64,
+    /// Routing fees actually paid, in millisatoshis, as the node reported
+    /// them.
+    pub fees_paid_msats: u64,
     /// The preimage the payee released, hex: the payer's proof of payment.
     pub preimage: String,
 }
@@ -525,6 +529,7 @@ impl LndWallet {
                     return Ok(LndPayment {
                         hash: update.payment_hash,
                         fees_paid_sats: amounts::fees(&self.label, update.fee_msat)?,
+                        fees_paid_msats: amounts::fee_msats(&self.label, update.fee_msat)?,
                         preimage: update.payment_preimage,
                     });
                 }

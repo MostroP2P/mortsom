@@ -91,7 +91,7 @@ async fn invoice(
     } else {
         0
     };
-    let (verdict, entry) = lock(policy).admit_invoice(sats);
+    let (verdict, entry) = lock(policy).admit_invoice(sats, params.description_hash.is_some());
     if verdict != Verdict::Serve {
         return answer(method, verdict);
     }

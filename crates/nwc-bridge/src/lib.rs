@@ -16,7 +16,9 @@ pub mod transport;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures::StreamExt;
+use std::pin::Pin;
+
+use futures::{Stream, StreamExt};
 use mortsom_common::Secret;
 use mortsom_scenario_kit::app_wallet::{AppWallet, WalletFault, WalletMethod, WalletRequest};
 use nostr_sdk::prelude::{Client, ClientNotification, Event, Filter, Kind, RelayUrl, Timestamp};
@@ -63,7 +65,7 @@ pub struct NwcBridge {
     uri: Secret,
     client: Client,
     policy: Arc<Mutex<Policy>>,
-    task: JoinHandle<()>,
+    task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl NwcBridge {
@@ -89,6 +91,9 @@ impl NwcBridge {
             .send_event(&info)
             .await
             .map_err(|e| relay_error(e.to_string()))?;
+        // Listening starts before the subscription: a request the relay
+        // delivers before the serving task first polls is not missed.
+        let notifications = client.notifications();
         client
             .subscribe(
                 Filter::new()
@@ -106,6 +111,7 @@ impl NwcBridge {
             Arc::clone(&connection),
             backend,
             Arc::clone(&policy),
+            notifications,
         ));
         tracing::info!(wallet = %label, "nwc bridge listening");
         Ok(Self {
@@ -113,7 +119,7 @@ impl NwcBridge {
             uri,
             client,
             policy,
-            task,
+            task: Mutex::new(Some(task)),
         })
     }
 
@@ -127,10 +133,16 @@ impl NwcBridge {
         &self.label
     }
 
-    /// Stops serving and disconnects. A payment the node already took is
-    /// left to the node and its observer.
+    /// Stops serving, waits for the serving loop to end, and disconnects:
+    /// once it returns no request is answered or recorded any more. A
+    /// payment the node already took is left to the node and its observer.
     pub async fn stop(&self) {
-        self.task.abort();
+        let task = self.task.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(task) = task {
+            task.abort();
+            // The loop ends cancelled; its request tasks go with it.
+            let _cancelled = task.await;
+        }
         self.client.disconnect().await;
     }
 }
@@ -163,7 +175,10 @@ impl AppWallet for NwcBridge {
 
 impl Drop for NwcBridge {
     fn drop(&mut self) {
-        self.task.abort();
+        let task = self.task.get_mut().unwrap_or_else(|p| p.into_inner());
+        if let Some(task) = task.take() {
+            task.abort();
+        }
     }
 }
 
@@ -204,8 +219,8 @@ async fn serve(
     connection: Arc<Connection>,
     backend: Arc<dyn WalletBackend>,
     policy: Arc<Mutex<Policy>>,
+    mut notifications: Pin<Box<dyn Stream<Item = ClientNotification> + Send>>,
 ) {
-    let mut notifications = client.notifications();
     let mut seen = Seen::new(SEEN_CAPACITY);
     let mut tasks = JoinSet::new();
     while let Some(notification) = notifications.next().await {

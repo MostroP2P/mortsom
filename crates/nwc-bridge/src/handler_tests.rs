@@ -224,3 +224,25 @@ fn only_whole_sats_are_an_amount_a_payment_can_be_judged_by() {
     assert_eq!(whole_sats(0), Some(0));
     assert_eq!(whole_sats(1_500), None);
 }
+
+#[tokio::test]
+async fn an_invoice_asked_for_by_description_hash_is_refused_before_the_node() {
+    let node = FakeNode::default();
+    let policy = Mutex::new(Policy::new(SATS));
+    let request = Request::make_invoice(MakeInvoiceRequest {
+        amount: 1_000_000,
+        description: None,
+        description_hash: Some("ab".repeat(32)),
+        expiry: None,
+    });
+
+    let response = handle(request, &node, &policy).await;
+
+    assert_eq!(error_of(&response), Some(ErrorCode::NotImplemented));
+    assert_eq!(node.invoices.load(Ordering::SeqCst), 0);
+    let log = policy.lock().unwrap().requests();
+    assert_eq!(
+        log[0].disposition,
+        WalletDisposition::Refused("NOT_IMPLEMENTED".into())
+    );
+}

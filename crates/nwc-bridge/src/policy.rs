@@ -101,10 +101,15 @@ impl Policy {
         (verdict, entry)
     }
 
-    /// Judges a `make_invoice` for `amount_sats`.
-    pub fn admit_invoice(&mut self, amount_sats: u64) -> (Verdict, Entry) {
+    /// Judges a `make_invoice` for `amount_sats`. One asked for by
+    /// `description_hash` is refused: the node cannot commit to a hash.
+    pub fn admit_invoice(&mut self, amount_sats: u64, by_hash: bool) -> (Verdict, Entry) {
         let verdict = match self.take_fault(WalletMethod::MakeInvoice) {
             Some(fault) => fault_verdict(fault),
+            None if by_hash => refusal(
+                NOT_IMPLEMENTED,
+                "invoices by description_hash are not offered by this wallet".into(),
+            ),
             None if amount_sats == 0 || amount_sats > self.max_invoice_sats => refusal(
                 QUOTA_EXCEEDED,
                 format!(
