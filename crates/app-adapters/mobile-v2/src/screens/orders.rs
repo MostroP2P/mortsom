@@ -13,7 +13,9 @@ use mortsom_common::Secret;
 
 use super::nav::go_home;
 use super::trades_list::trade_ids;
-use super::{SCREEN_POLL, dismiss_keyboard, expect, label, listed, present, tap, type_into};
+use super::{
+    SCREEN_POLL, dismiss_keyboard, expect, first_present, label, listed, present, tap, type_into,
+};
 use crate::selectors::Ids;
 use crate::states::from_v2_label;
 
@@ -297,6 +299,15 @@ pub async fn open_trade(
     device: &DeviceContext<'_>,
     order: &OrderReference,
 ) -> Result<(), AdapterError> {
+    tap_trade_row(device, order).await?;
+    expect(device, Ids::ORDER_STATUS).await
+}
+
+/// Goes home, then to the trades list, and taps the order's row.
+async fn tap_trade_row(
+    device: &DeviceContext<'_>,
+    order: &OrderReference,
+) -> Result<(), AdapterError> {
     go_home(device).await?;
     tap(device, Ids::NAV_TRADES).await?;
     let row = Ids::trades_item(&order.id);
@@ -309,8 +320,7 @@ pub async fn open_trade(
             shown.join(", ")
         )));
     }
-    tap(device, &row).await?;
-    expect(device, Ids::ORDER_STATUS).await
+    tap(device, &row).await
 }
 
 /// Reads the displayed status; `loading` is reported as an unresolved
@@ -691,17 +701,19 @@ pub async fn cancel_payment(
     // With a wallet connected, the maker who sells reopens the trade on the
     // wallet's pay form, which draws no cancel: there is no way out before
     // paying, and that is the product's answer, not a screen not found.
-    if let Err(not_detail) = open_trade(device, order).await {
-        if present(device, Ids::PAY_NWC).await? && !present(device, Ids::PAY_CANCEL).await? {
-            verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
-            return Err(AdapterError::product(format!(
-                "order {} reopens on the connected wallet's pay form, which offers no \
-                 cancel: the seller cannot cancel before paying",
-                order.id
-            )));
-        }
-        return Err(not_detail);
+    // Only the screen the row opens can say so: a failure to get there is
+    // the navigation's, whatever was on screen before.
+    tap_trade_row(device, order).await?;
+    let opened = first_present(device, &[Ids::ORDER_STATUS, Ids::PAY_NWC]).await?;
+    if opened == Some(Ids::PAY_NWC) && !present(device, Ids::PAY_CANCEL).await? {
+        verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
+        return Err(AdapterError::product(format!(
+            "order {} reopens on the connected wallet's pay form, which offers no \
+             cancel: the seller cannot cancel before paying",
+            order.id
+        )));
     }
+    expect(device, Ids::ORDER_STATUS).await?;
     tap(device, Ids::TRADE_PAY_INVOICE).await?;
     if present(device, Ids::PAY_CANCEL).await? {
         tap(device, Ids::PAY_CANCEL).await?;

@@ -481,3 +481,25 @@ async fn a_wallet_payment_for_another_order_is_refused_before_pressing_pay() {
         ui.calls()
     );
 }
+
+/// A trade that cannot be reached is a navigation failure, even while the
+/// wallet's pay form is still on screen: only the form the trade reopens
+/// on can say the seller has no cancel.
+#[tokio::test]
+async fn a_trade_not_reached_is_not_blamed_on_the_wallet_pay_form() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+    ui.present(&[Ids::NAV_TRADES, Ids::APPBAR_BACK]);
+    ui.on_tap(Ids::APPBAR_BACK, &[Ids::ORDER_ADD_FAB]);
+
+    let err = a.cancel_payment(&device(&ui), &order).await.unwrap_err();
+
+    assert_eq!(
+        err.category,
+        mortsom_common::FailureCategory::AutomationContract,
+        "{err}"
+    );
+    assert!(err.to_string().contains("trades.item.o1"), "{err}");
+}

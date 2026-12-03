@@ -55,7 +55,7 @@ pub async fn generated_invoice(
     order: &OrderReference,
 ) -> Result<Option<Secret>, AdapterError> {
     let deadline = tokio::time::Instant::now() + device.ui_timeout + WALLET_PATIENCE;
-    let mut seen: Option<String> = None;
+    let mut seen: Option<Secret> = None;
     loop {
         // The readout lasts a moment: gone between the look and the read,
         // it is simply not shown, and the wait goes on.
@@ -63,10 +63,10 @@ pub async fn generated_invoice(
             && let Ok(text) = label(device, Ids::INVOICE_NWC_TEXT).await
             && !text.trim().is_empty()
         {
-            seen = Some(text.trim().to_owned());
+            seen = Some(Secret::new(text.trim()));
         }
         if on_trade(device, order).await? {
-            return Ok(seen.map(Secret::new));
+            return Ok(seen);
         }
         if present(device, Ids::INVOICE_MANUAL).await? || present(device, Ids::INVOICE_TEXT).await?
         {
