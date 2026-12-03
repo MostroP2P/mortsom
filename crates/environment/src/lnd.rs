@@ -151,6 +151,8 @@ pub struct LndPayment {
     pub hash: String,
     /// Routing fees actually paid, in sats.
     pub fees_paid_sats: u64,
+    /// The preimage the payee released, hex: the payer's proof of payment.
+    pub preimage: String,
 }
 
 /// A connected LND node.
@@ -523,6 +525,7 @@ impl LndWallet {
                     return Ok(LndPayment {
                         hash: update.payment_hash,
                         fees_paid_sats: amounts::fees(&self.label, update.fee_msat)?,
+                        preimage: update.payment_preimage,
                     });
                 }
                 Ok(lnrpc::payment::PaymentStatus::Failed) => {
