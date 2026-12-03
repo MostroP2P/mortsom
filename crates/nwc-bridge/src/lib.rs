@@ -23,6 +23,7 @@ use mortsom_common::Secret;
 use mortsom_scenario_kit::app_wallet::{AppWallet, WalletFault, WalletMethod, WalletRequest};
 use nostr_sdk::prelude::{Client, ClientNotification, Event, Filter, Kind, RelayUrl, Timestamp};
 use thiserror::Error;
+use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::backend::WalletBackend;
@@ -66,6 +67,7 @@ pub struct NwcBridge {
     client: Client,
     policy: Arc<Mutex<Policy>>,
     task: Mutex<Option<JoinHandle<()>>>,
+    shutdown: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 impl NwcBridge {
@@ -106,12 +108,14 @@ impl NwcBridge {
             .map_err(|e| relay_error(e.to_string()))?;
         let policy = Arc::new(Mutex::new(Policy::new(max_invoice_sats)));
         let uri = Secret::new(connection.uri(app_url).to_string());
+        let (shutdown, stopping) = oneshot::channel();
         let task = tokio::spawn(serve(
             client.clone(),
             Arc::clone(&connection),
             backend,
             Arc::clone(&policy),
             notifications,
+            stopping,
         ));
         tracing::info!(wallet = %label, "nwc bridge listening");
         Ok(Self {
@@ -120,6 +124,7 @@ impl NwcBridge {
             client,
             policy,
             task: Mutex::new(Some(task)),
+            shutdown: Mutex::new(Some(shutdown)),
         })
     }
 
@@ -137,11 +142,20 @@ impl NwcBridge {
     /// once it returns no request is answered or recorded any more. A
     /// payment the node already took is left to the node and its observer.
     pub async fn stop(&self) {
+        let shutdown = self
+            .shutdown
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        if let Some(shutdown) = shutdown {
+            // The loop is gone already when the receiver is.
+            let _ = shutdown.send(());
+        }
         let task = self.task.lock().unwrap_or_else(|p| p.into_inner()).take();
-        if let Some(task) = task {
-            task.abort();
-            // The loop ends cancelled; its request tasks go with it.
-            let _cancelled = task.await;
+        if let Some(task) = task
+            && let Err(e) = task.await
+        {
+            tracing::warn!(error = %e, "nwc bridge: serving loop ended abnormally");
         }
         self.client.disconnect().await;
     }
@@ -209,21 +223,31 @@ async fn connect(url: &RelayUrl, timeout: Duration) -> Result<Client, String> {
 /// How many request ids are remembered to drop a relay's replays.
 const SEEN_CAPACITY: usize = 1024;
 
-/// Serves requests until aborted. Each request runs on its own task: a
+/// Serves requests until told to stop. Each request runs on its own task: a
 /// hold invoice's payment stays open until the trade releases it, and must
-/// not hold up the next request. The tasks belong to the loop, so aborting
-/// it aborts them too; a payment the node already took is left to the node,
-/// which the run observes. A request seen before is not answered again.
+/// not hold up the next request. On stop the loop takes no more requests
+/// and ends every request task, waiting until each has, so nothing is
+/// recorded after it returns; a payment the node already took is left to
+/// the node, which the run observes. A request seen before is not answered
+/// again.
 async fn serve(
     client: Client,
     connection: Arc<Connection>,
     backend: Arc<dyn WalletBackend>,
     policy: Arc<Mutex<Policy>>,
     mut notifications: Pin<Box<dyn Stream<Item = ClientNotification> + Send>>,
+    mut stopping: oneshot::Receiver<()>,
 ) {
     let mut seen = Seen::new(SEEN_CAPACITY);
     let mut tasks = JoinSet::new();
-    while let Some(notification) = notifications.next().await {
+    loop {
+        let notification = tokio::select! {
+            _ = &mut stopping => break,
+            next = notifications.next() => match next {
+                Some(notification) => notification,
+                None => break,
+            },
+        };
         while tasks.try_join_next().is_some() {}
         let ClientNotification::Event { event, .. } = notification else {
             continue;
@@ -239,6 +263,7 @@ async fn serve(
             *event,
         ));
     }
+    tasks.shutdown().await;
 }
 
 async fn respond(

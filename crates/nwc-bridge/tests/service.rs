@@ -46,7 +46,40 @@ impl WalletBackend for FakeNode {
     }
 }
 
+/// A node whose payments stay in flight a while and then fail, which the
+/// service would record as a node failure.
+struct SlowFailingNode;
+
+#[async_trait]
+impl WalletBackend for SlowFailingNode {
+    async fn info(&self) -> Result<NodeInfo, String> {
+        FakeNode.info().await
+    }
+    async fn balance_msats(&self) -> Result<u64, String> {
+        FakeNode.balance_msats().await
+    }
+    async fn make_invoice(
+        &self,
+        sats: u64,
+        memo: &str,
+        expiry: Option<u64>,
+    ) -> Result<Secret, String> {
+        FakeNode.make_invoice(sats, memo, expiry).await
+    }
+    async fn pay(&self, _: &Secret) -> Result<Paid, String> {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Err("no route".into())
+    }
+}
+
 async fn bridge(relay: &MockRelay) -> (NwcBridge, NostrWalletConnect) {
+    bridge_over(relay, Arc::new(FakeNode)).await
+}
+
+async fn bridge_over(
+    relay: &MockRelay,
+    node: Arc<dyn WalletBackend>,
+) -> (NwcBridge, NostrWalletConnect) {
     let url = relay.url().await.to_string();
     let bridge = NwcBridge::start(
         "bob",
@@ -54,7 +87,7 @@ async fn bridge(relay: &MockRelay) -> (NwcBridge, NostrWalletConnect) {
             relay_url: &url,
             app_relay_url: &url,
         },
-        Arc::new(FakeNode),
+        node,
         SATS,
         TIMEOUT,
     )
@@ -128,4 +161,31 @@ async fn an_app_gets_an_invoice_and_injected_failures() {
     );
     assert_eq!(log[1].payment_hash.as_deref(), Some(HASH));
     bridge.stop().await;
+}
+
+/// Once `stop` returns, the request log is final: a payment still in flight
+/// is ended with the service and records nothing afterwards.
+#[tokio::test]
+async fn the_request_log_is_final_once_the_bridge_stopped() {
+    let relay = MockRelay::run().await.unwrap();
+    let (bridge, app) = bridge_over(&relay, Arc::new(SlowFailingNode)).await;
+    bridge.authorize_payment(HASH, SATS);
+    let paying =
+        tokio::spawn(async move { app.pay_invoice(PayInvoiceRequest::new(INVOICE)).await });
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while bridge.requests().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the payment never arrived"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    bridge.stop().await;
+    let at_stop = bridge.requests();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    assert_eq!(at_stop[0].disposition, WalletDisposition::Served);
+    assert_eq!(bridge.requests(), at_stop);
+    paying.abort();
 }
