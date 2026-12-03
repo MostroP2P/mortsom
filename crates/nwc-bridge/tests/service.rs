@@ -46,12 +46,14 @@ impl WalletBackend for FakeNode {
     }
 }
 
-/// A node whose payments stay in flight a while and then fail, which the
-/// service would record as a node failure.
-struct SlowFailingNode;
+/// A node whose payments stay in flight until the service ends them. It
+/// says when a payment reached it.
+struct InFlightNode {
+    reached: tokio::sync::Notify,
+}
 
 #[async_trait]
-impl WalletBackend for SlowFailingNode {
+impl WalletBackend for InFlightNode {
     async fn info(&self) -> Result<NodeInfo, String> {
         FakeNode.info().await
     }
@@ -67,8 +69,8 @@ impl WalletBackend for SlowFailingNode {
         FakeNode.make_invoice(sats, memo, expiry).await
     }
     async fn pay(&self, _: &Secret) -> Result<Paid, String> {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        Err("no route".into())
+        self.reached.notify_one();
+        std::future::pending().await
     }
 }
 
@@ -168,22 +170,20 @@ async fn an_app_gets_an_invoice_and_injected_failures() {
 #[tokio::test]
 async fn the_request_log_is_final_once_the_bridge_stopped() {
     let relay = MockRelay::run().await.unwrap();
-    let (bridge, app) = bridge_over(&relay, Arc::new(SlowFailingNode)).await;
+    let node = Arc::new(InFlightNode {
+        reached: tokio::sync::Notify::new(),
+    });
+    let (bridge, app) = bridge_over(&relay, node.clone()).await;
     bridge.authorize_payment(HASH, SATS);
     let paying =
         tokio::spawn(async move { app.pay_invoice(PayInvoiceRequest::new(INVOICE)).await });
-    let deadline = tokio::time::Instant::now() + TIMEOUT;
-    while bridge.requests().is_empty() {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the payment never arrived"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    tokio::time::timeout(TIMEOUT, node.reached.notified())
+        .await
+        .expect("the payment reached the node");
 
     bridge.stop().await;
     let at_stop = bridge.requests();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::task::yield_now().await;
 
     assert_eq!(at_stop[0].disposition, WalletDisposition::Served);
     assert_eq!(bridge.requests(), at_stop);
