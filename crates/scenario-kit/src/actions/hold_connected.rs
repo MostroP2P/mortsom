@@ -40,7 +40,6 @@ pub(super) async fn pay(
             describe_attempts(wallet, &hold.hash)
         )));
     }
-    authorization.used();
     let text = format!(
         "paid hold invoice for order {} from the connected wallet (hash {})",
         order.id,
@@ -62,6 +61,9 @@ pub(super) async fn pay(
     )
     .await?;
     expect_paid_through(wallet, &hold.hash)?;
+    // Held until the wallet is seen to have paid, so a request that has not
+    // reached it yet cannot pay after the step failed.
+    drop(authorization);
     Ok(observation)
 }
 
@@ -131,12 +133,14 @@ pub(super) async fn record_step(ctx: &Context, actor: Actor, name: &str, text: S
         .push(TimelineKind::Step, Some(actor.as_str()), text, Some(step));
 }
 
-/// One payment the wallet may make, withdrawn when dropped unless used:
-/// a step that errors, falls back or is cancelled leaves nothing payable.
+/// One payment the wallet may make, withdrawn when the step that gave it
+/// ends, however it ends: a step that errors, falls back or is cancelled,
+/// even after the app showed the trade paid, leaves nothing payable. The
+/// wallet drops an authorization it used, so withdrawing it then changes
+/// nothing.
 struct Authorization<'a> {
     wallet: &'a dyn AppWallet,
     hash: String,
-    used: bool,
 }
 
 impl<'a> Authorization<'a> {
@@ -145,20 +149,13 @@ impl<'a> Authorization<'a> {
         Self {
             wallet,
             hash: hash.to_owned(),
-            used: false,
         }
-    }
-
-    fn used(mut self) {
-        self.used = true;
     }
 }
 
 impl Drop for Authorization<'_> {
     fn drop(&mut self) {
-        if !self.used {
-            self.wallet.revoke_payment(&self.hash);
-        }
+        self.wallet.revoke_payment(&self.hash);
     }
 }
 
@@ -212,15 +209,14 @@ mod tests {
     }
 
     #[test]
-    fn an_authorization_is_withdrawn_unless_the_wallet_used_it() {
+    fn an_authorization_is_withdrawn_when_its_step_ends() {
         let wallet = LoggedWallet::default();
 
         drop(Authorization::grant(&wallet, "aa", 10));
-        Authorization::grant(&wallet, "bb", 10).used();
 
         assert_eq!(
             *wallet.authorized.lock().unwrap(),
-            vec![("aa".to_owned(), 10), ("bb".to_owned(), 10)]
+            vec![("aa".to_owned(), 10)]
         );
         assert_eq!(*wallet.revoked.lock().unwrap(), vec!["aa".to_owned()]);
     }
