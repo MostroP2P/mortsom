@@ -503,3 +503,34 @@ async fn a_trade_not_reached_is_not_blamed_on_the_wallet_pay_form() {
     );
     assert!(err.to_string().contains("trades.item.o1"), "{err}");
 }
+
+/// Reopened from home, as after a restart, the taken trade lands straight
+/// on the connected wallet's pay form instead of its detail: that form is
+/// the pay screen, and its invoice is read there.
+#[tokio::test]
+async fn a_trade_reopened_on_the_wallet_pay_form_hands_over_its_invoice() {
+    let ui = FakeUi::default();
+    ui.present(&[Ids::ORDER_ADD_FAB, Ids::NAV_TRADES, "trades.item.o1"]);
+    ui.on_tap(
+        "trades.item.o1",
+        &[Ids::PAY_NWC, PAY_ORDER_ID, Ids::PAY_INVOICE_TEXT],
+    );
+    ui.label(PAY_ORDER_ID, "o1");
+    ui.label(Ids::PAY_INVOICE_TEXT, "private-hold-invoice");
+
+    let handoff = adapter()
+        .pay_hold_invoice(
+            &device(&ui),
+            &OrderReference::with_kind("o1", OrderKind::Buy),
+            PaymentPath::ExternalWallet,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(handoff.invoice.unwrap().expose(), "private-hold-invoice");
+    assert!(
+        !ui.calls().iter().any(|c| c.starts_with("tap trade.")),
+        "{:?}",
+        ui.calls()
+    );
+}

@@ -303,6 +303,22 @@ pub async fn open_trade(
     expect(device, Ids::ORDER_STATUS).await
 }
 
+/// Reopens the order's pay screen. With a wallet connected the trade row
+/// opens the wallet's pay form itself; otherwise it opens the detail, whose
+/// pay action leads there.
+async fn open_pay_screen(
+    device: &DeviceContext<'_>,
+    order: &OrderReference,
+) -> Result<(), AdapterError> {
+    tap_trade_row(device, order).await?;
+    let opened = first_present(device, &[Ids::PAY_NWC, Ids::ORDER_STATUS]).await?;
+    if opened == Some(Ids::PAY_NWC) {
+        return Ok(());
+    }
+    expect(device, Ids::ORDER_STATUS).await?;
+    tap(device, Ids::TRADE_PAY_INVOICE).await
+}
+
 /// Goes home, then to the trades list, and taps the order's row.
 async fn tap_trade_row(
     device: &DeviceContext<'_>,
@@ -417,20 +433,19 @@ pub async fn pay_hold_invoice(
     order: &OrderReference,
     path: PaymentPath,
 ) -> Result<PaymentHandoff, AdapterError> {
-    if !present(device, Ids::PAY_INVOICE_TEXT).await? {
-        // The wallet's pay form is the pay screen already: reopening the
-        // trade lands on it again, so a missing readout there is final.
-        if present(device, Ids::PAY_NWC).await? {
-            verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
-            return Err(AdapterError::contract(format!(
-                "the connected wallet's pay form for order {} does not expose `{}`; \
-                 the hold invoice cannot be authorized before the app pays it",
-                order.id,
-                Ids::PAY_INVOICE_TEXT
-            )));
-        }
-        open_trade(device, order).await?;
-        tap(device, Ids::TRADE_PAY_INVOICE).await?;
+    if !present(device, Ids::PAY_INVOICE_TEXT).await? && !present(device, Ids::PAY_NWC).await? {
+        open_pay_screen(device, order).await?;
+    }
+    // The wallet's pay form is the pay screen already: reopening the trade
+    // lands on it again, so a missing readout there is final.
+    if !present(device, Ids::PAY_INVOICE_TEXT).await? && present(device, Ids::PAY_NWC).await? {
+        verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
+        return Err(AdapterError::contract(format!(
+            "the connected wallet's pay form for order {} does not expose `{}`; \
+             the hold invoice cannot be authorized before the app pays it",
+            order.id,
+            Ids::PAY_INVOICE_TEXT
+        )));
     }
     verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
     let invoice = label(device, Ids::PAY_INVOICE_TEXT)
