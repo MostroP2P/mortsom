@@ -383,22 +383,23 @@ fn gate_capabilities<'a>(
         });
     };
     for def in selected {
-        // A scenario about the app's own wallet needs one: either the
-        // operator's own NWC wallets, or the service a run provides over
-        // its nodes. Paying by hand instead would never take the path it
-        // exists to exercise, and a pass would claim coverage it lacks.
-        let manual = if def.needs_app_wallet && app_wallets.bridged {
-            ManualPayments::NONE
-        } else {
-            manual
-        };
-        if def.needs_app_wallet && manual.any() {
+        // A scenario about the app's own wallet needs the service a run
+        // provides over its nodes: it authorizes each payment on it and
+        // injects its faults, which an operator's own NWC wallet does not
+        // take. Paying by hand instead would never take the path it exists
+        // to exercise, and a pass would claim coverage it lacks.
+        if def.needs_app_wallet && !app_wallets.bridged {
             skip(
                 def,
                 app_wallet::unbridged_reason(def.name, app_wallets.platform),
             );
             continue;
         }
+        let manual = if def.needs_app_wallet {
+            ManualPayments::NONE
+        } else {
+            manual
+        };
         // What is left of a scenario's requirements depends on the wallet
         // each actor was given: where Mortsom pays, the app's own wallet is
         // never reached and the manual controls are what must exist.

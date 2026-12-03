@@ -10,6 +10,7 @@ use mortsom_common::Secret;
 use mortsom_desktop_driver::Platform;
 use mortsom_nwc_bridge::backend::WalletBackend;
 use mortsom_nwc_bridge::{BridgeEndpoints, NwcBridge};
+use mortsom_scenario_kit::WalletRequest;
 
 /// How long the service gets to reach the relay.
 const BRIDGE_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -118,21 +119,33 @@ impl World<'_> {
         if self.bridges.is_empty() {
             return;
         }
-        let requests: BTreeMap<String, Vec<mortsom_scenario_kit::WalletRequest>> = self
-            .bridges
+        // Stopped first, so a request answered during teardown is kept.
+        let bridges = std::mem::take(&mut self.bridges);
+        for bridge in bridges.values() {
+            bridge.stop().await;
+        }
+        let requests: BTreeMap<String, Vec<WalletRequest>> = bridges
             .iter()
             .map(|(label, bridge)| {
-                (
-                    label.clone(),
-                    mortsom_scenario_kit::AppWallet::requests(bridge.as_ref()),
-                )
+                let log = mortsom_scenario_kit::AppWallet::requests(bridge.as_ref());
+                (label.clone(), public_requests(log))
             })
             .collect();
         if let Err(e) = self.artifacts.write_json(files::NWC_REQUESTS, &requests) {
             self.evidence_failed(summary, files::NWC_REQUESTS, e);
         }
-        for bridge in std::mem::take(&mut self.bridges).into_values() {
-            bridge.stop().await;
-        }
     }
+}
+
+/// The request log as the artifact keeps it: each payment hash cut to the
+/// prefix the timeline prints. A whole hash is 64 hex characters, which
+/// the redactor removes as a possible secret, and the log would lose what
+/// tells one request from another.
+pub(super) fn public_requests(log: Vec<WalletRequest>) -> Vec<WalletRequest> {
+    log.into_iter()
+        .map(|request| WalletRequest {
+            payment_hash: request.payment_hash.as_deref().map(short),
+            ..request
+        })
+        .collect()
 }

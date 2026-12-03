@@ -632,17 +632,21 @@ the run starts one NWC wallet service per actor (`mortsom-nwc-bridge`), backed b
 served over the stack relay, and the bootstrap connects the app to it through its settings exactly as a
 user pastes a connection URI. The node underneath stays Mortsom's: every payment is observed, accounted and
 recovered on it as on the manual path. The app's Web build has no NWC wallet, so Web skips the family; so
-does a run without an owned stack (unless the operator configured NWC wallets of their own), and a run that
+does a run without an owned stack (an operator's own NWC wallet takes no authorization or fault, which
+every scenario of the family steers), and a run that
 would mix it with scenarios paying by hand, because a connected app asks its wallet for the buyer invoice
 and hands it in the moment it takes the order.
 
 The service is a test double with rules. It pays only an invoice whose hash a scenario authorized, once,
-for at most the sats the run reserved; anything else is refused `RESTRICTED`, so a connected app can never
-spend what the caps did not allow. It issues invoices only up to the per-order cap. A scenario can make the
+for at most the sats the run reserved. An authorized invoice for more than that is refused `QUOTA_EXCEEDED`;
+anything else is refused `RESTRICTED`, so a connected app can never spend what the caps did not allow. It
+issues invoices only up to the per-order cap (`QUOTA_EXCEEDED` beyond it), and refuses `NOT_IMPLEMENTED` an
+invoice asked for by `description_hash`, which its node cannot commit to. A scenario can make the
 next request of a method fail with a NIP-47 error code or go unanswered. It answers `get_info`,
 `get_balance`, `pay_invoice` and `make_invoice`, advertises `nip44_v2` and `nip04` in its info event, and
-answers each request in the cipher it was sent with. What each app asked of it (method, payment hash,
-amount and disposition, never an invoice) is written to `nwc-requests.json`.
+answers each request in the cipher it was sent with. What each app asked of it (method, the payment hash's
+first 12 hex characters as the timeline prints them, amount and disposition, never an invoice) is written to
+`nwc-requests.json` once every service has stopped, so a request answered during teardown is in it too.
 
 Bootstrap reads the wallet connected only once the app has finished connecting: the connect form reads
 `disconnected` the whole time it waits on the wallet, and leaves on success.

@@ -275,9 +275,13 @@ fn a_scenario_about_the_connected_wallet_is_skipped_when_mortsom_pays_by_hand() 
         other => panic!("expected a skip, got {other:?}"),
     }
 
-    // On the wallet it is about, it runs.
-    let (runnable, skipped) = gate_capabilities(&full, &[cancel], ManualPayments::NONE, UNBRIDGED);
-    assert_eq!(runnable.len(), 1, "{skipped:?}");
+    // Operator NWC wallets give the scenario no service it can steer: it
+    // authorizes payments and injects faults, so it is skipped there too.
+    let (runnable, _) = gate_capabilities(&full, &[cancel], ManualPayments::NONE, UNBRIDGED);
+    assert!(
+        runnable.is_empty(),
+        "no bridge to steer without an owned stack"
+    );
 }
 
 /// On a stack Mortsom owns, the Linux run serves each node over NWC and
@@ -760,4 +764,25 @@ fn connected_wallet_scenarios_need_a_run_of_their_own() {
         2,
         "nothing is connected without a provided wallet"
     );
+}
+
+/// A payment hash is 64 hex characters, which the artifact redactor takes
+/// for a secret; the request log keeps the prefix the timeline prints, so
+/// a request can still be told apart and matched to its invoice.
+#[test]
+fn wallet_requests_keep_the_timeline_prefix_of_each_payment_hash() {
+    use mortsom_scenario_kit::app_wallet::{WalletDisposition, WalletMethod, WalletRequest};
+    let request = |hash: Option<&str>| WalletRequest {
+        method: WalletMethod::PayInvoice,
+        payment_hash: hash.map(str::to_owned),
+        amount_sats: Some(1_000),
+        disposition: WalletDisposition::Served,
+    };
+    let hash = "ab".repeat(32);
+
+    let public = app_wallet::public_requests(vec![request(Some(&hash)), request(None)]);
+
+    assert_eq!(public[0].payment_hash.as_deref(), Some("abababababab"));
+    assert_eq!(public[1].payment_hash, None);
+    assert_eq!(public[0].amount_sats, Some(1_000));
 }
