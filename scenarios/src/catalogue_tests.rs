@@ -248,3 +248,24 @@ fn naming_nothing_selects_every_family_and_never_the_same_scenario_twice() {
     }
     assert!(distinct.contains("unauthorized_actions_at_taken"));
 }
+
+#[test]
+fn the_nwc_family_is_every_step_the_app_takes_through_its_connected_wallet() {
+    assert_eq!(
+        tagged("nwc"),
+        BTreeSet::from([
+            "nwc_happy_sell",
+            "nwc_happy_buy",
+            "nwc_cancel_payment",
+            "nwc_payment_refused_then_manual",
+            "nwc_wallet_unreachable_then_manual",
+            "nwc_invoice_fails_then_manual",
+            "nwc_wallet_survives_restart",
+        ])
+    );
+    // Each of them is about the wallet the app holds: a run that pays by
+    // hand skips them instead of passing a path it never took.
+    for name in tagged("nwc") {
+        assert!(registry::find(name).unwrap().needs_app_wallet, "{name}");
+    }
+}

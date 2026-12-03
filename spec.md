@@ -152,6 +152,10 @@ relay and a `mostrod` with an identity minted for this stack. `stack status` rep
 | `relay` | Nostr relay reachable only from this host; its SQLite database is an unmounted file in the container, so it lives and dies with the stack | 7500 |
 | `mostro` | The daemon under test | none |
 
+A run of the connected-wallet family (section 8.9) adds, for its own duration, an NWC wallet service per
+actor in the coordinator process, backed by `lnd-alice` and `lnd-bob` and reached over the stack relay; it
+is not a container and `stack status` does not report it.
+
 Topology: Alice and Bob each open one channel to Carol, funded at 1,000,000 sats with 500,000 pushed across,
 so both have outbound liquidity to pay a hold invoice and inbound liquidity to receive a payout. There is
 deliberately no Alice-to-Bob channel: every payment has the daemon's node on one end, and a second route would
@@ -394,9 +398,11 @@ an error, never a smaller run.
 | Payment failures | `payment-failure` | Invoices the daemon cannot pay, how it recovers, and how many unresolved payouts it lets one payee pin |
 | Recovery | `recovery` | An app relaunched mid-trade shows the trade again and repeats no action; interruptions of the client or the relay |
 | Anti-abuse bonds | `bond` | Bonds released, slashed and claimed |
+| Connected wallet | `nwc` | The app paying and invoicing through its NWC wallet, and what it does when that wallet fails, falls silent or must be found again after a relaunch |
 | Adversarial | `adversarial` | Malformed, replayed, out-of-state and unauthorised messages |
 
-This version implements the first five families and the anti-abuse bonds (section 8.8) in full, and of the
+This version implements the first five families, the anti-abuse bonds (section 8.8) and the connected
+wallet (section 8.9) in full, and of the
 recovery family the relaunches (section 8.7); its other scenarios need interruptions Linux and Web clients
 cannot cause and are skipped. The adversarial family is roadmap (section 14): its tag is reserved, and no
 scenario carries it yet.
@@ -616,6 +622,55 @@ timeout slashing), ends as environment misconfiguration before an order exists. 
 roadmap (section 14): the lock race between two takers, which needs a third actor; a claim left to forfeit
 and a slash the node keeps whole, which need other policies than the stack's; and a range maker's bond,
 sized from the market price at creation, which the run cannot predict.
+
+### 8.9 Connected wallet (NWC)
+
+Everywhere else the app is walletless: Mortsom pays the hold invoice and issues the buyer invoice from the
+actors' nodes, through the app's manual controls. This family is about the other way the app pays, through
+the NWC (NIP-47) wallet it is connected to, so it needs one. On a Linux run against a stack Mortsom owns,
+the run starts one NWC wallet service per actor (`mortsom-nwc-bridge`), backed by that actor's node and
+served over the stack relay, and the bootstrap connects the app to it through its settings exactly as a
+user pastes a connection URI. The node underneath stays Mortsom's: every payment is observed, accounted and
+recovered on it as on the manual path. The app's Web build has no NWC wallet, so Web skips the family; so
+does a run without an owned stack (unless the operator configured NWC wallets of their own), and a run that
+would mix it with scenarios paying by hand, because a connected app asks its wallet for the buyer invoice
+and hands it in the moment it takes the order.
+
+The service is a test double with rules. It pays only an invoice whose hash a scenario authorized, once,
+for at most the sats the run reserved; anything else is refused `RESTRICTED`, so a connected app can never
+spend what the caps did not allow. It issues invoices only up to the per-order cap. A scenario can make the
+next request of a method fail with a NIP-47 error code or go unanswered. It answers `get_info`,
+`get_balance`, `pay_invoice` and `make_invoice`, advertises `nip44_v2` and `nip04` in its info event, and
+answers each request in the cipher it was sent with. What each app asked of it (method, payment hash,
+amount and disposition, never an invoice) is written to `nwc-requests.json`.
+
+Bootstrap reads the wallet connected only once the app has finished connecting: the connect form reads
+`disconnected` the whole time it waits on the wallet, and leaves on success.
+
+Paying the hold invoice, the run reads the invoice off the pay screen, journals it and authorizes its hash
+before the seller presses pay with wallet. A wallet pay screen that does not expose the invoice is an
+automation-contract failure: the run never lets the app pay what it could not authorize. After a successful
+wallet payment the app waits for the daemon to take the escrow and moves on to the trade; the node holds the
+HTLC until release as on the manual path. The payment must have reached the node through the connected
+wallet. When a scenario makes the wallet fail, the payment is never authorized, so the app may press pay
+before the run has read the invoice; the run reads it off the manual screen the app falls back to, and
+journals it before paying it from the node.
+
+A buyer invoice the app generates through its wallet must be one that wallet issued on the buyer's node,
+within the order, and that no other order handed in. The app asks for it as it takes the order, before the
+run reaches the invoice step, and shows it only for the moment before it submits it; when that readout is
+missed the wallet's own record names it, provided exactly one issued invoice is unclaimed. Once proven it is
+claimed, so no invoice pays out twice. A fault meant for that request is therefore set before the take.
+
+| Scenario | Narrative | Required evidence |
+|---|---|---|
+| `nwc_happy_sell` | Alice creates a sell order, Bob takes it; his app's wallet issues the payout invoice. Alice pays the escrow with her app's wallet, Bob reports fiat sent, Alice releases. | As `happy_sell`, and: Bob's wallet served exactly the payout invoice the daemon later paid; Alice's wallet served the payment of the hold invoice, which settles once on her node at release. |
+| `nwc_happy_buy` | Bob creates a buy order, Alice takes it and pays the escrow with her app's wallet; Bob's wallet then issues the payout invoice the daemon asks for. | As `happy_buy`, with the same wallet evidence as `nwc_happy_sell`. |
+| `nwc_cancel_payment` | Alice creates, Bob takes and invoices through his wallet. Alice opens the pay screen and cancels instead of paying. | The order is cancelled on both apps and the relay; Alice's wallet never received a payment request. No sats move. A pay screen that offers no cancel, with the trade reopening on it, is a product failure. |
+| `nwc_payment_refused_then_manual` | As `nwc_happy_sell`, but Alice's wallet answers her payment `INSUFFICIENT_BALANCE`. | Her app falls back to its manual pay screen for the same order instead of moving on; the wallet logged the attempt as failed and served nothing. The invoice shown is then paid from Alice's node by hand, and the trade completes as `happy_sell`. |
+| `nwc_wallet_unreachable_then_manual` | As `nwc_payment_refused_then_manual`, but Alice's wallet never answers. | The same, after the app's own wait for its wallet. |
+| `nwc_invoice_fails_then_manual` | Alice creates; Bob's wallet is set to answer his next request for an invoice `INTERNAL`, and he takes. | Bob's app offers its manual form, where an invoice from his node is typed and handed in; his wallet logged the failed request. The trade then completes as `happy_sell`, with the payout settled on that invoice. |
+| `nwc_wallet_survives_restart` | Alice creates, Bob takes; Alice's app is force-stopped and relaunched while the order is taken. | Her app shows the trade taken again, repeats no action during the quiet window, shows its wallet connected again from what it kept, and pays the escrow through it; the trade completes as `nwc_happy_sell`. |
 
 ## 9. Identity and isolation
 
@@ -841,7 +896,7 @@ Documented as roadmap, not required by this version:
   claim left to forfeit and a slash the node keeps whole (other stack policies), and a range maker's bond.
 - CPU and memory comparison of Linux and Web under matched conditions.
 - Multi-scenario runs with in-process profile reset.
-- NWC wallet mode for desktop clients.
+- The connected wallet paying an anti-abuse bond, and claiming a slashed bond's share through it.
 
 ## 15. Related documents
 

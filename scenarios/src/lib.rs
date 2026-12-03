@@ -8,6 +8,7 @@ pub mod dispute;
 pub mod expiration;
 pub mod flow;
 pub mod happy;
+pub mod nwc;
 pub mod payment_failure;
 pub mod recovery;
 pub mod regression;
@@ -131,6 +132,7 @@ macro_rules! register_scenario {
 pub fn link() {
     smoke::link();
     happy::link();
+    nwc::link();
     cancellation::link();
     dispute::link();
     expiration::link();
