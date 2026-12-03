@@ -4,6 +4,7 @@
 //! actors through the UI, executes scenarios sequentially with timeouts,
 //! sweeps cleanup, and writes the joined evidence.
 
+mod app_wallet;
 mod attribution;
 mod bond_gate;
 mod chain_tip;
@@ -35,6 +36,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use app_wallet::bridged_app_wallets;
 use futures::future::BoxFuture;
 use mortsom_app_contract::{AppAdapter, TestEnvironment};
 use mortsom_common::check::{CheckStatus, DoctorReport};
@@ -100,6 +102,10 @@ pub struct WalletHandles {
     /// `mainnet`, ...), when the wallet is a node Mortsom holds. Regtest
     /// clearance rests on this answer, never on configuration.
     pub network: Option<String>,
+    /// The node as an NWC service can drive it, when Mortsom holds one: a
+    /// scenario about the app's own wallet connects the app to a service
+    /// over it (`mortsom-nwc-bridge`).
+    pub bridge_backend: Option<Arc<dyn mortsom_nwc_bridge::backend::WalletBackend>>,
 }
 
 /// Wallet factory (real: NWC or a local LND node; tests: fakes).
@@ -196,7 +202,14 @@ pub async fn run_scenarios(
             alice: config.wallets.alice.drives_manual_payments(),
             bob: config.wallets.bob.drives_manual_payments(),
         },
+        AppWallets {
+            bridged: bridged_app_wallets(options),
+            platform: options.desktop.platform,
+        },
     );
+    summary.results.extend(gated);
+    let (runnable, gated) =
+        app_wallet::gate_mixed(&summary.app_profile, runnable, bridged_app_wallets(options));
     summary.results.extend(gated);
     let (runnable, gated) = gate_solver(&summary.app_profile, runnable, options.stack.is_some());
     summary.results.extend(gated);
@@ -270,6 +283,8 @@ pub async fn run_scenarios(
     world.needs_solver =
         runnable.iter().any(|def| def.needs_solver) || (resuming && options.stack.is_some());
     world.opens_actor_messages = options.stack.is_some();
+    world.needs_app_wallet =
+        bridged_app_wallets(&options) && runnable.iter().any(|def| def.needs_app_wallet);
     world.timings = Arc::clone(&timings);
     if let Err(stage) = timings
         .time("bring-up", None, world.bring_up(&mut summary))
@@ -338,11 +353,20 @@ fn clear_value_moving(
         .map_err(|e| e.to_string())
 }
 
+/// Whether the run connects the apps to a wallet it provides, and on which
+/// client.
+#[derive(Debug, Clone, Copy)]
+struct AppWallets {
+    bridged: bool,
+    platform: mortsom_desktop_driver::Platform,
+}
+
 /// Splits scenarios into runnable and skipped-with-reason (spec §12.2).
 fn gate_capabilities<'a>(
     adapter: &dyn AppAdapter,
     selected: &[&'a ScenarioDef],
     manual: ManualPayments,
+    app_wallets: AppWallets,
 ) -> (Vec<&'a ScenarioDef>, Vec<ScenarioResult>) {
     let capabilities = adapter.capabilities();
     let profile = adapter.profile().name;
@@ -359,21 +383,23 @@ fn gate_capabilities<'a>(
         });
     };
     for def in selected {
-        // A scenario about the app's own wallet cannot be run against one
-        // Mortsom holds: the path it exists to exercise is not taken, and
-        // reporting a pass for it would say the suite covered something it
-        // never touched.
-        if def.needs_app_wallet && manual.alice {
+        // A scenario about the app's own wallet needs the service a run
+        // provides over its nodes: it authorizes each payment on it and
+        // injects its faults, which an operator's own NWC wallet does not
+        // take. Paying by hand instead would never take the path it exists
+        // to exercise, and a pass would claim coverage it lacks.
+        if def.needs_app_wallet && !app_wallets.bridged {
             skip(
                 def,
-                format!(
-                    "{} is about the wallet the app is connected to, and this run pays \
-                     alice's side from a node Mortsom holds",
-                    def.name
-                ),
+                app_wallet::unbridged_reason(def.name, app_wallets.platform),
             );
             continue;
         }
+        let manual = if def.needs_app_wallet {
+            ManualPayments::NONE
+        } else {
+            manual
+        };
         // What is left of a scenario's requirements depends on the wallet
         // each actor was given: where Mortsom pays, the app's own wallet is
         // never reached and the manual controls are what must exist.
@@ -453,6 +479,11 @@ struct World<'a> {
     opens_actor_messages: bool,
     /// The solver registered for this run, when one was needed.
     solver: Option<Arc<mortsom_solver::Solver>>,
+    /// Whether a scenario of this run is about the app's own wallet, which
+    /// the run then provides as an NWC service over each actor's node.
+    needs_app_wallet: bool,
+    /// The NWC services the apps are connected to, keyed by actor label.
+    bridges: BTreeMap<String, Arc<mortsom_nwc_bridge::NwcBridge>>,
     /// Where the run's time goes, written to `timings.json` at teardown.
     timings: Arc<RunTimings>,
 }
@@ -485,6 +516,8 @@ impl<'a> World<'a> {
             needs_solver: false,
             opens_actor_messages: false,
             solver: None,
+            needs_app_wallet: false,
+            bridges: BTreeMap::new(),
             timings: Arc::new(RunTimings::default()),
         }
     }
@@ -608,6 +641,7 @@ impl<'a> World<'a> {
         }
 
         let mut readers = Vec::new();
+        let mut backends = Vec::new();
         let mut nodes: BTreeMap<String, Arc<dyn NodeWallet>> = BTreeMap::new();
         let mut networks: Vec<(String, String)> = Vec::new();
         for (label, wallet) in [
@@ -628,8 +662,14 @@ impl<'a> World<'a> {
                 ));
             }
             readers.push((label.to_owned(), handles.reader));
+            if let Some(backend) = handles.bridge_backend {
+                backends.push((label, backend));
+            }
         }
         self.node_wallets = nodes;
+        if self.needs_app_wallet {
+            self.start_bridges(backends, summary).await?;
+        }
         if let Some(journal) = self
             .desktop
             .recovery
@@ -743,6 +783,7 @@ impl<'a> World<'a> {
                     self.config,
                     self.deps.adapter.as_ref(),
                     self.device(*actor, session.as_ref()),
+                    self.app_wallet_uri(*actor),
                     env,
                     crate::bootstrap::StepRecords {
                         artifacts: self.artifacts,

@@ -359,6 +359,7 @@ async fn connect_wallet(
                 reader: Arc::new(reader),
                 node: None,
                 network: None,
+                bridge_backend: None,
             })
         }
         WalletConfig::Lnd {
@@ -374,8 +375,11 @@ async fn connect_wallet(
             let (_alias, network) = node.info().await.map_err(|e| e.to_string())?;
             Ok(crate::run::WalletHandles {
                 reader: Arc::new(mortsom_observers::wallet::LndReader::new(node.clone())),
-                node: Some(Arc::new(NodeWalletOverLnd(node))),
+                node: Some(Arc::new(NodeWalletOverLnd(node.clone()))),
                 network: Some(network),
+                bridge_backend: Some(Arc::new(mortsom_nwc_bridge::backend::LndBackend::new(
+                    Arc::new(node),
+                ))),
             })
         }
     }

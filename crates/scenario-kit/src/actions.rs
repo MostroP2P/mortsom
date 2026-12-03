@@ -593,8 +593,14 @@ pub async fn wait_relay_state(
     Ok(())
 }
 
+mod connected_wallet;
 #[path = "actions/hold.rs"]
 mod hold;
+mod hold_connected;
+pub use connected_wallet::{
+    connected_wallet, expect_no_wallet_payment, expect_wallet_connected, fail_wallet_next,
+    pay_hold_invoice_after_wallet_fails, provide_buyer_invoice_after_wallet_fails,
+};
 pub use hold::{expect_hold_refunded, pay_hold_invoice, settle_hold_payment};
 #[path = "actions/bond.rs"]
 mod bond;
@@ -655,6 +661,7 @@ pub async fn provide_buyer_invoice_of(
         ));
     }
     let prepared = buyer_invoice::prepare(ctx, actor, order, kind).await?;
+    let from_wallet = prepared.invoice.is_none();
     let invoice = ctx
         .adapter
         .provide_buyer_invoice(
@@ -666,7 +673,9 @@ pub async fn provide_buyer_invoice_of(
     if let Some(invoice) = &invoice {
         ctx.protect(invoice);
     }
-    let hash = buyer_invoice::verify_returned(&prepared, invoice.as_ref())?;
+    let readout = buyer_invoice::verify_returned(&prepared, invoice.as_ref())?;
+    let hash =
+        buyer_invoice::confirm_from_app_wallet(ctx, actor, order, readout.as_deref(), from_wallet)?;
     let step = ctx
         .evidence
         .checkpoint(actor.as_str(), "buyer-invoice", session.ui.as_ref())

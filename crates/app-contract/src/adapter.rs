@@ -67,6 +67,16 @@ pub trait AppAdapter: Send + Sync {
         label: &str,
         uri: &Secret,
     ) -> Result<WalletConnection, AdapterError>;
+    /// The wallet the app shows as connected in its settings, read without
+    /// changing it.
+    async fn displayed_wallet(
+        &self,
+        _device: &DeviceContext<'_>,
+    ) -> Result<WalletConnection, AdapterError> {
+        Err(AdapterError::contract(
+            "reading the connected wallet is not supported",
+        ))
+    }
     /// Existing identity read without generation or onboarding (recovery only).
     async fn existing_identity(
         &self,
@@ -137,6 +147,20 @@ pub trait AppAdapter: Send + Sync {
         order: &OrderReference,
         path: PaymentPath,
     ) -> Result<PaymentHandoff, AdapterError>;
+    /// Pays the hold invoice already shown on `order`'s pay screen (left
+    /// there by [`Self::pay_hold_invoice`] on
+    /// [`PaymentPath::ExternalWallet`]) with the app's connected wallet, and
+    /// reports what the app did: moved on to the trade, or fell back to
+    /// offering the invoice to be paid by hand.
+    async fn pay_with_connected_wallet(
+        &self,
+        _device: &DeviceContext<'_>,
+        _order: &OrderReference,
+    ) -> Result<crate::WalletPayment, AdapterError> {
+        Err(AdapterError::contract(
+            "paying from the pay screen with the connected wallet is not supported",
+        ))
+    }
     /// Opens the buyer invoice form and reads the actual requested sats.
     /// Implementations must not generate or submit an invoice during this read.
     async fn buyer_invoice_amount(

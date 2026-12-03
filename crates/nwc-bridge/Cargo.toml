@@ -1,0 +1,28 @@
+[package]
+name = "mortsom-nwc-bridge"
+description = "Mortsom NWC bridge: a NIP-47 wallet service per actor, backed by a node Mortsom holds, that the app under test connects to."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mortsom-common = { workspace = true }
+mortsom-environment = { workspace = true }
+mortsom-observers = { workspace = true }
+mortsom-scenario-kit = { workspace = true }
+tokio = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+nostr-sdk = { workspace = true }
+nwc = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+nostr-sdk = { workspace = true, features = ["local-relay"] }

@@ -410,9 +410,10 @@ families to mark the cheap subset (`happy_sell`, `happy_buy`, `cancel_before_tak
 | Disputes | `dispute` | Disputes opened, resolved by a solver, or undone by the parties themselves |
 | Payment failures | `payment-failure` | Invoices the daemon cannot pay, how it recovers, and how many unresolved payouts it lets one payee pin |
 | Anti-abuse bonds | `bond` | Bonds released, slashed and claimed |
+| Connected wallet | `nwc` | The app paying and invoicing through its NWC wallet, and its fallbacks when that wallet fails |
 | Adversarial | `adversarial` | Malformed, replayed, out-of-state and unauthorised messages |
 
-The first five families and the anti-abuse bonds are implemented; adversarial messages are roadmap
+The first five families, the anti-abuse bonds and the connected wallet are implemented; adversarial messages are roadmap
 ([spec.md](spec.md), sections 8 and 14). A scenario the app profile cannot support is skipped with a
 reason, never failed and never counted. The bond family needs a stack whose daemon asks for bonds
 (`stack up --bond`), and every other family one whose daemon does not: a run skips, with the reason, every
@@ -482,6 +483,19 @@ with no settled record, a slashed one settles once for exactly the bond, a claim
 the share. Switching back to the other families takes `stack up --replace`; each `stack up` mints a new
 daemon identity, and so a new client build.
 
+Connected wallet (`--tag nwc`, Linux only, one scenario per run): everywhere else the apps are walletless
+and Mortsom pays from the nodes by hand; here the run serves each actor's node as an NWC wallet over the
+stack relay and connects the app to it through its settings, so the app pays the escrow with "pay with
+wallet" and generates the payout invoice itself. The service pays only the hold invoice the scenario
+authorized, for the sats reserved, and can be told to fail or stay silent. `nwc_happy_sell` and
+`nwc_happy_buy` are whole trades through both wallets; `nwc_cancel_payment` cancels from the pay screen
+instead of paying; `nwc_payment_refused_then_manual` and `nwc_wallet_unreachable_then_manual` make Alice's
+wallet refuse or never answer, and her app must fall back to its manual pay screen, which Mortsom then pays
+from her node; `nwc_invoice_fails_then_manual` makes Bob's wallet fail the payout invoice, and his app must
+offer the manual form; `nwc_wallet_survives_restart` relaunches Alice's app and expects it to find its
+wallet again. What each app asked of its wallet lands in `nwc-requests.json`. Web skips the family: the
+app's Web build has no NWC wallet.
+
 Range and rating scenarios need an app build carrying the range and star identifiers
 (`order.create.range`, `order.create.fiat_min`, `order.create.fiat_max`, `trade.rate.star.<n>`); an older
 build fails them as a contract gap.
@@ -506,6 +520,7 @@ export MORTSOM_WEBDRIVER_VERBOSE=1   # keep ChromeDriver's full log (DevTools ev
 | `alice/steps/`, `bob/steps/` | Screenshots and accessibility trees per step |
 | `relay-events.jsonl` | Public relay evidence scoped to the run |
 | `wallet-payments.json` | Payment observations and budget totals |
+| `nwc-requests.json` | Connected-wallet runs: what each app asked of its NWC wallet (method, hash, amount, disposition) |
 | `cleanup.json`, `recovery.json` | Order resolution, client shutdown, retained storage |
 | `environment.json` | Stack and client identity |
 | `timings.json` | Where the run's time went: each phase (preflight, bring-up, each actor's bootstrap steps, scenario, failure attribution, discovery, relay quiet window, cleanup, payments, teardown) and, per actor, the count, total and longest time of each kind of UI request, and how many failed or were given up on. Diagnostics only |

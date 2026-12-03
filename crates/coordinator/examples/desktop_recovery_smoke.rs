@@ -357,6 +357,7 @@ async fn read_initial(
         config,
         adapter,
         ctx,
+        None,
         env,
         mortsom_coordinator::bootstrap::StepRecords {
             artifacts,

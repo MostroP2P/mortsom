@@ -160,11 +160,14 @@ async fn fund_taken_buy(ctx: &Context, order: OrderReference) -> Result<Taken, S
     // The daemon asks the buyer for the payout invoice only once the hold is
     // accepted, and the app rebuilds the invoice form when that request
     // lands. An invoice typed before it is dropped, so wait for the ask.
+    // A connected wallet answers the ask on its own and can take Bob past
+    // it before the detail is read, so `active` counts too; by hand Bob
+    // cannot get there without handing in his invoice, which comes next.
     actions::wait_app_label(
         ctx,
         Actor::Bob,
         &order,
-        &["waiting-invoice", "waiting-buyer-invoice"],
+        &["waiting-invoice", "waiting-buyer-invoice", "active"],
     )
     .await?;
     let payout_hash = actions::provide_buyer_invoice(ctx, Actor::Bob, &order).await?;

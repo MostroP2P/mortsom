@@ -12,6 +12,7 @@ members = [
     "crates/observers",
     "crates/scenario-kit",
     "crates/solver",
+    "crates/nwc-bridge",
     "crates/app-adapters/mobile-v2",
     "crates/app-adapters/cli",
     "crates/cli-driver",
@@ -38,6 +39,7 @@ mortsom-environment = { path = "crates/environment" }
 mortsom-observers = { path = "crates/observers" }
 mortsom-scenario-kit = { path = "crates/scenario-kit" }
 mortsom-solver = { path = "crates/solver" }
+mortsom-nwc-bridge = { path = "crates/nwc-bridge" }
 mortsom-adapter-mobile-v2 = { path = "crates/app-adapters/mobile-v2" }
 mortsom-adapter-cli = { path = "crates/app-adapters/cli" }
 mortsom-cli-driver = { path = "crates/cli-driver" }

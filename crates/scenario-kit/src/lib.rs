@@ -5,6 +5,7 @@
 //! string; adapters own those.
 
 pub mod actions;
+pub mod app_wallet;
 pub mod budget;
 pub mod cancel;
 pub mod cleanup;
@@ -19,6 +20,9 @@ pub mod waits;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+pub use app_wallet::{
+    AppWallet, WalletDisposition, WalletErrorCode, WalletFault, WalletMethod, WalletRequest,
+};
 pub use budget::{Budget, BudgetError, SpendCaps};
 pub use cleanup::{CleanupEntry, CleanupRegistry, CleanupReport};
 pub use context::{

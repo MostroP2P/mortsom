@@ -422,3 +422,86 @@ async fn a_verdict_that_vanishes_as_it_is_read_is_no_verdict_yet() {
     assert_eq!(verdict, InvoiceSubmission::Accepted { check: None });
     assert_eq!(submits(&ui), 1);
 }
+
+/// With a wallet connected the app asks it for the buyer invoice and hands
+/// it in the moment it takes the order: by the invoice step the trade
+/// already shows its payout destination and offers nothing to add. A live
+/// run waited for `trade.addInvoice` there and failed.
+#[tokio::test]
+async fn an_invoice_the_app_already_handed_in_is_not_asked_for_again() {
+    let ui = app_with_orders();
+    let a = adapter();
+    a.onboard(&device(&ui), &env()).await.unwrap();
+    a.create_order(&device(&ui), &draft()).await.unwrap();
+    ui.on_tap(
+        "trades.item.o1",
+        &[
+            Ids::ORDER_STATUS,
+            Ids::ORDER_ID,
+            Ids::APPBAR_BACK,
+            Ids::TRADE_CANCEL,
+            Ids::TRADE_PAYOUT,
+        ],
+    );
+    ui.on_tap_hide("trades.item.o1", &[Ids::TRADE_ADD_INVOICE]);
+    ui.label(Ids::ORDER_ID, "o1");
+    ui.label(Ids::ORDER_STATUS, "waiting-payment");
+    let order = OrderReference::new("o1");
+
+    let invoice = a
+        .provide_buyer_invoice(&device(&ui), &order, None)
+        .await
+        .unwrap();
+
+    assert!(invoice.is_none());
+    assert!(
+        !ui.calls().iter().any(|c| c == "tap trade.addInvoice"),
+        "{:?}",
+        ui.calls()
+    );
+}
+
+/// With a wallet connected and the invoice still to hand in, the app
+/// generates it through its wallet and lands on the trade; the readout it
+/// showed on the way is returned for correlation.
+#[tokio::test]
+async fn a_wallet_generated_invoice_is_returned_once_the_app_is_on_the_trade() {
+    let ui = app_with_orders();
+    let a = adapter();
+    a.onboard(&device(&ui), &env()).await.unwrap();
+    a.create_order(&device(&ui), &draft()).await.unwrap();
+    ui.label(Ids::INVOICE_NWC_TEXT, "lnbcrt1generated");
+    ui.label(Ids::ORDER_ID, "o1");
+    let order = OrderReference::new("o1");
+
+    let invoice = a
+        .provide_buyer_invoice(&device(&ui), &order, None)
+        .await
+        .unwrap();
+
+    assert_eq!(invoice.unwrap().expose(), "lnbcrt1generated");
+}
+
+/// The app falling back to its manual form means the wallet produced no
+/// invoice: a product failure on the path under test.
+#[tokio::test]
+async fn a_manual_form_instead_of_a_wallet_invoice_is_a_product_failure() {
+    let ui = app_with_orders();
+    let a = adapter();
+    a.onboard(&device(&ui), &env()).await.unwrap();
+    a.create_order(&device(&ui), &draft()).await.unwrap();
+    ui.on_tap(Ids::TRADE_ADD_INVOICE, &[Ids::INVOICE_MANUAL]);
+    ui.on_tap_hide(Ids::TRADE_ADD_INVOICE, &[Ids::ORDER_STATUS, Ids::ORDER_ID]);
+    let order = OrderReference::new("o1");
+
+    let err = a
+        .provide_buyer_invoice(&device(&ui), &order, None)
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.category,
+        mortsom_common::FailureCategory::Product,
+        "{err}"
+    );
+}

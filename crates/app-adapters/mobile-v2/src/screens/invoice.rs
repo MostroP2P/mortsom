@@ -104,18 +104,24 @@ pub async fn provide_buyer_invoice(
         return Ok(Some(invoice.clone()));
     }
     open_trade(device, order).await?;
-    tap(device, Ids::TRADE_ADD_INVOICE).await?;
-    if present(device, Ids::INVOICE_MANUAL).await? || present(device, Ids::INVOICE_TEXT).await? {
-        return Err(AdapterError::product(
-            "the app fell back to the manual invoice form: the connected wallet did not generate one",
-        ));
+    // With a wallet connected the app asks it for the invoice and hands it
+    // in the moment it takes the order: the trade then shows its payout
+    // destination and offers nothing to add.
+    match super::first_present(device, &[Ids::TRADE_ADD_INVOICE, Ids::TRADE_PAYOUT]).await? {
+        Some(id) if id == Ids::TRADE_PAYOUT => {
+            verify_order_id(device, Ids::ORDER_ID, order).await?;
+            Ok(None)
+        }
+        Some(_) => {
+            tap(device, Ids::TRADE_ADD_INVOICE).await?;
+            super::connected_wallet::generated_invoice(device, order).await
+        }
+        None => Err(AdapterError::contract(format!(
+            "trade {} offers neither `{}` nor a payout destination",
+            order.id,
+            Ids::TRADE_ADD_INVOICE
+        ))),
     }
-    let invoice = if present(device, Ids::INVOICE_NWC_TEXT).await? {
-        label(device, Ids::INVOICE_NWC_TEXT).await?
-    } else {
-        String::new()
-    };
-    Ok((!invoice.is_empty()).then(|| Secret::new(invoice)))
 }
 
 /// Opens the manual form for `order` and types `invoice` into it, leaving

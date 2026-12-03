@@ -46,10 +46,10 @@ async fn phase5_no_value_scenarios_run_against_fakes() {
                 "{name}: {outcome:?}"
             );
         } else if name == "nwc_cancel_payment" {
-            // The app has no wallet of its own on a run whose nodes Mortsom
-            // holds, so a scenario about that wallet is skipped, not faked.
+            // Its apps would be connected to a wallet, which the scenarios
+            // that pay by hand in the same run cannot share.
             assert!(
-                matches!(outcome, Outcome::Skipped { reason } if reason.contains("node Mortsom holds")),
+                matches!(outcome, Outcome::Skipped { reason } if reason.contains("run of its own")),
                 "{name}: {outcome:?}"
             );
         } else {

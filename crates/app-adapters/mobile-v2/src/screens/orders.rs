@@ -7,12 +7,15 @@
 use mortsom_app_contract::{
     AdapterError, AppOrderState, CancelOutcome, DeviceContext, FiatAmount, OrderDraft, OrderKind,
     OrderPrice, OrderReference, OrderState, PaymentHandoff, PaymentPath, VisibleOrder,
+    WalletPayment,
 };
 use mortsom_common::Secret;
 
 use super::nav::go_home;
 use super::trades_list::trade_ids;
-use super::{SCREEN_POLL, dismiss_keyboard, expect, label, listed, present, tap, type_into};
+use super::{
+    SCREEN_POLL, dismiss_keyboard, expect, first_present, label, listed, present, tap, type_into,
+};
 use crate::selectors::Ids;
 use crate::states::from_v2_label;
 
@@ -253,10 +256,12 @@ pub async fn find_and_take(
     };
     // A node that asks for a bond opens the pay-bond screen instead of the
     // invoice form; the trade flow only starts once the bond locks.
-    let landed =
-        super::first_present(device, &[form, Ids::BOND_ORDER_ID, Ids::ORDER_STATUS]).await?;
+    // With a wallet connected the seller lands on the wallet's pay form,
+    // which draws the pay button and no QR.
+    let landings = [form, Ids::BOND_ORDER_ID, Ids::PAY_NWC, Ids::ORDER_STATUS];
+    let landed = super::first_present(device, &landings).await?;
     match landed {
-        Some(id) if id == form || id == Ids::BOND_ORDER_ID => {
+        Some(id) if id == form || id == Ids::BOND_ORDER_ID || id == Ids::PAY_NWC => {
             invoice_form_state(device, order).await?.ok_or_else(|| {
                 AdapterError::contract("take invoice form disappeared before verification")
             })?;
@@ -294,6 +299,31 @@ pub async fn open_trade(
     device: &DeviceContext<'_>,
     order: &OrderReference,
 ) -> Result<(), AdapterError> {
+    tap_trade_row(device, order).await?;
+    expect(device, Ids::ORDER_STATUS).await
+}
+
+/// Reopens the order's pay screen. With a wallet connected the trade row
+/// opens the wallet's pay form itself; otherwise it opens the detail, whose
+/// pay action leads there.
+async fn open_pay_screen(
+    device: &DeviceContext<'_>,
+    order: &OrderReference,
+) -> Result<(), AdapterError> {
+    tap_trade_row(device, order).await?;
+    let opened = first_present(device, &[Ids::PAY_NWC, Ids::ORDER_STATUS]).await?;
+    if opened == Some(Ids::PAY_NWC) {
+        return Ok(());
+    }
+    expect(device, Ids::ORDER_STATUS).await?;
+    tap(device, Ids::TRADE_PAY_INVOICE).await
+}
+
+/// Goes home, then to the trades list, and taps the order's row.
+async fn tap_trade_row(
+    device: &DeviceContext<'_>,
+    order: &OrderReference,
+) -> Result<(), AdapterError> {
     go_home(device).await?;
     tap(device, Ids::NAV_TRADES).await?;
     let row = Ids::trades_item(&order.id);
@@ -306,8 +336,7 @@ pub async fn open_trade(
             shown.join(", ")
         )));
     }
-    tap(device, &row).await?;
-    expect(device, Ids::ORDER_STATUS).await
+    tap(device, &row).await
 }
 
 /// Reads the displayed status; `loading` is reported as an unresolved
@@ -342,6 +371,7 @@ pub async fn observe_detail(
             Ids::INVOICE_TEXT,
             Ids::BOND_ORDER_ID,
             Ids::PAY_INVOICE_TEXT,
+            Ids::PAY_NWC,
             Ids::BOND_CLAIM_STATUS,
         ],
     )
@@ -373,7 +403,7 @@ pub async fn observe_detail(
                 raw_label: "waiting-invoice".into(),
             });
         }
-        Some(id) if id == Ids::PAY_INVOICE_TEXT => {
+        Some(id) if id == Ids::PAY_INVOICE_TEXT || id == Ids::PAY_NWC => {
             verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
             return Ok(AppOrderState {
                 state: OrderState::Taken,
@@ -403,9 +433,19 @@ pub async fn pay_hold_invoice(
     order: &OrderReference,
     path: PaymentPath,
 ) -> Result<PaymentHandoff, AdapterError> {
-    if !present(device, Ids::PAY_INVOICE_TEXT).await? {
-        open_trade(device, order).await?;
-        tap(device, Ids::TRADE_PAY_INVOICE).await?;
+    if !present(device, Ids::PAY_INVOICE_TEXT).await? && !present(device, Ids::PAY_NWC).await? {
+        open_pay_screen(device, order).await?;
+    }
+    // The wallet's pay form is the pay screen already: reopening the trade
+    // lands on it again, so a missing readout there is final.
+    if !present(device, Ids::PAY_INVOICE_TEXT).await? && present(device, Ids::PAY_NWC).await? {
+        verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
+        return Err(AdapterError::contract(format!(
+            "the connected wallet's pay form for order {} does not expose `{}`; \
+             the hold invoice cannot be authorized before the app pays it",
+            order.id,
+            Ids::PAY_INVOICE_TEXT
+        )));
     }
     verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
     let invoice = label(device, Ids::PAY_INVOICE_TEXT)
@@ -427,8 +467,11 @@ pub async fn pay_hold_invoice(
             invoice: Some(Secret::new(invoice)),
         });
     }
-    tap(device, Ids::PAY_NWC).await?;
-    expect(device, Ids::ORDER_ADD_FAB).await?;
+    if super::connected_wallet::pay(device, order).await? == WalletPayment::FellBackToManual {
+        return Err(AdapterError::product(
+            "the app fell back to manual payment instead of paying from its connected wallet",
+        ));
+    }
     Ok(PaymentHandoff {
         kind: PaymentPath::Nwc,
         invoice: (!invoice.is_empty()).then(|| Secret::new(invoice)),
@@ -475,6 +518,7 @@ async fn invoice_form_state(
         (Ids::INVOICE_TEXT, Ids::INVOICE_ORDER_ID, "waiting-invoice"),
         (Ids::BOND_ORDER_ID, Ids::BOND_ORDER_ID, WAITING_BOND),
         (Ids::PAY_INVOICE_TEXT, Ids::PAY_ORDER_ID, "waiting-payment"),
+        (Ids::PAY_NWC, Ids::PAY_ORDER_ID, "waiting-payment"),
     ] {
         if present(device, form).await? {
             verify_order_id(device, id, order).await?;
@@ -539,6 +583,7 @@ pub async fn cancel_if_open(
             Ids::ORDER_STATUS,
             Ids::INVOICE_TEXT,
             Ids::PAY_INVOICE_TEXT,
+            Ids::PAY_NWC,
             Ids::BOND_CLAIM_STATUS,
         ],
     )
@@ -605,14 +650,19 @@ pub async fn visible_actions(
     tap(device, &Ids::trades_item(&order.id)).await?;
     let landed = super::first_present(
         device,
-        &[Ids::ORDER_STATUS, Ids::INVOICE_TEXT, Ids::PAY_INVOICE_TEXT],
+        &[
+            Ids::ORDER_STATUS,
+            Ids::INVOICE_TEXT,
+            Ids::PAY_INVOICE_TEXT,
+            Ids::PAY_NWC,
+        ],
     )
     .await?;
     let form = match landed {
         Some(id) if id == Ids::INVOICE_TEXT => {
             Some((Ids::INVOICE_ORDER_ID, "add-invoice", Ids::INVOICE_CANCEL))
         }
-        Some(id) if id == Ids::PAY_INVOICE_TEXT => {
+        Some(id) if id == Ids::PAY_INVOICE_TEXT || id == Ids::PAY_NWC => {
             Some((Ids::PAY_ORDER_ID, "pay-invoice", Ids::PAY_CANCEL))
         }
         Some(_) => None,
@@ -663,7 +713,22 @@ pub async fn cancel_payment(
     device: &DeviceContext<'_>,
     order: &OrderReference,
 ) -> Result<(), AdapterError> {
-    open_trade(device, order).await?;
+    // With a wallet connected, the maker who sells reopens the trade on the
+    // wallet's pay form, which draws no cancel: there is no way out before
+    // paying, and that is the product's answer, not a screen not found.
+    // Only the screen the row opens can say so: a failure to get there is
+    // the navigation's, whatever was on screen before.
+    tap_trade_row(device, order).await?;
+    let opened = first_present(device, &[Ids::ORDER_STATUS, Ids::PAY_NWC]).await?;
+    if opened == Some(Ids::PAY_NWC) && !present(device, Ids::PAY_CANCEL).await? {
+        verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
+        return Err(AdapterError::product(format!(
+            "order {} reopens on the connected wallet's pay form, which offers no \
+             cancel: the seller cannot cancel before paying",
+            order.id
+        )));
+    }
+    expect(device, Ids::ORDER_STATUS).await?;
     tap(device, Ids::TRADE_PAY_INVOICE).await?;
     if present(device, Ids::PAY_CANCEL).await? {
         tap(device, Ids::PAY_CANCEL).await?;

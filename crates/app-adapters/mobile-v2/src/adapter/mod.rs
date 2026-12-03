@@ -5,6 +5,7 @@ use mortsom_app_contract::{
     AdapterError, AppAdapter, AppOrderState, AppProfile, BondClaim, CancelOutcome, Capability,
     CapabilitySet, DeviceContext, Identity, InvoiceSubmission, OrderDraft, OrderKind,
     OrderReference, PaymentHandoff, PaymentPath, TestEnvironment, VisibleOrder, WalletConnection,
+    WalletPayment,
 };
 use mortsom_common::Secret;
 
@@ -123,6 +124,19 @@ impl AppAdapter for MobileV2Adapter {
         Ok(connection)
     }
 
+    async fn displayed_wallet(
+        &self,
+        device: &DeviceContext<'_>,
+    ) -> Result<WalletConnection, AdapterError> {
+        nav::go_to_settings(device).await?;
+        // Home either way, so the next read starts where it expects to.
+        let shown = wallet::displayed(device).await;
+        let home = nav::go_home(device).await;
+        let connection = shown?;
+        home?;
+        Ok(connection)
+    }
+
     async fn existing_identity(
         &self,
         device: &DeviceContext<'_>,
@@ -177,6 +191,14 @@ impl AppAdapter for MobileV2Adapter {
         path: PaymentPath,
     ) -> Result<PaymentHandoff, AdapterError> {
         orders::pay_hold_invoice(device, order, path).await
+    }
+
+    async fn pay_with_connected_wallet(
+        &self,
+        device: &DeviceContext<'_>,
+        order: &OrderReference,
+    ) -> Result<WalletPayment, AdapterError> {
+        crate::screens::connected_wallet::pay(device, order).await
     }
 
     async fn buyer_invoice_amount(

@@ -14,13 +14,16 @@ pub(super) fn whole_sats(label: &str, field: &'static str, msats: i64) -> Result
 }
 
 pub(super) fn fees(label: &str, msats: i64) -> Result<u64, LndError> {
-    u64::try_from(msats)
-        .map(|value| value.div_ceil(1000))
-        .map_err(|_| LndError::InvalidAmount {
-            label: label.into(),
-            field: "routing fee millisatoshi",
-            value: msats.into(),
-        })
+    fee_msats(label, msats).map(|value| value.div_ceil(1000))
+}
+
+/// The routing fee exactly as the node reported it, in millisatoshis.
+pub(super) fn fee_msats(label: &str, msats: i64) -> Result<u64, LndError> {
+    u64::try_from(msats).map_err(|_| LndError::InvalidAmount {
+        label: label.into(),
+        field: "routing fee millisatoshi",
+        value: msats.into(),
+    })
 }
 
 pub(super) fn outgoing(
@@ -100,6 +103,8 @@ mod tests {
         assert!(whole_sats("a", "principal", -1).is_err());
         assert_eq!(fees("a", 1001).unwrap(), 2);
         assert!(fees("a", -1).is_err());
+        assert_eq!(fee_msats("a", 1001).unwrap(), 1001);
+        assert!(fee_msats("a", -1).is_err());
     }
     #[test]
     fn settled_invoice_reports_actual_msats_without_falling_back_to_face_value() {

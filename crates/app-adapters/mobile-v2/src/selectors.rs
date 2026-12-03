@@ -94,6 +94,8 @@ impl Ids {
     pub const ORDER_STATUS: &'static str = "order.status";
     pub const TRADE_PAY_INVOICE: &'static str = "trade.payInvoice";
     pub const TRADE_ADD_INVOICE: &'static str = "trade.addInvoice";
+    /// The buyer's payout destination: present once an invoice is in.
+    pub const TRADE_PAYOUT: &'static str = "trade.payout";
     pub const TRADE_FIAT_SENT: &'static str = "trade.fiatSent";
     pub const TRADE_RELEASE: &'static str = "trade.release";
     pub const TRADE_RELEASE_CONFIRM: &'static str = "trade.release.confirm";
@@ -220,6 +222,7 @@ impl Ids {
         Self::ORDER_STATUS,
         Self::TRADE_PAY_INVOICE,
         Self::TRADE_ADD_INVOICE,
+        Self::TRADE_PAYOUT,
         Self::TRADE_FIAT_SENT,
         Self::TRADE_RELEASE,
         Self::TRADE_RELEASE_CONFIRM,

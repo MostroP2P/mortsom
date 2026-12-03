@@ -946,6 +946,7 @@ fn nodes_on(
                 reader: Arc::new(SettledNode(Arc::clone(&ledger))),
                 node: Some(Arc::new(SettledNode(ledger))),
                 network: Some(network.to_owned()),
+                bridge_backend: None,
             })
         })
     }

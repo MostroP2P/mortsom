@@ -382,6 +382,51 @@ async fn nwc_setup_types_the_uri_without_recording_it() {
     assert!(!calls.contains("deadbeef"));
 }
 
+/// The connect form carries `wallet.connection` too, labelled
+/// `disconnected`, and keeps it while the app waits on the wallet's info
+/// event. Reading it the instant connect was pressed read every wallet as
+/// unreachable: a live run failed bootstrap with the bridge having served
+/// the app's `get_info` and `get_balance`.
+#[tokio::test]
+async fn a_wallet_still_connecting_is_waited_for_not_read_as_disconnected() {
+    let ui = fresh_app();
+    ui.label(Ids::WALLET_CONNECTION, wallet::DISCONNECTED);
+    ui.on_tap_relabel(
+        Ids::WALLET_NWC_CONNECT,
+        Ids::WALLET_CONNECTION,
+        wallet::CONNECTED,
+    );
+    ui.label_settles(Ids::WALLET_CONNECTION, wallet::DISCONNECTED, 3);
+    adapter().onboard(&device(&ui), &env()).await.unwrap();
+    let uri = Secret::new("nostr+walletconnect://abc?relay=wss%3A%2F%2Fr&secret=deadbeef");
+
+    let connection = adapter()
+        .configure_nwc(&device(&ui), "alice", &uri)
+        .await
+        .unwrap();
+
+    assert!(connection.connected, "{:?}", ui.calls());
+}
+
+/// A wallet that never answers leaves the app on its form; past the
+/// patience that is a wallet the app could not connect, not a hang.
+#[tokio::test]
+async fn a_wallet_that_never_connects_is_reported_disconnected() {
+    let ui = fresh_app();
+    ui.label(Ids::WALLET_CONNECTION, wallet::DISCONNECTED);
+    ui.present(&[
+        Ids::WALLET_NWC_URI,
+        Ids::WALLET_NWC_CONNECT,
+        Ids::WALLET_CONNECTION,
+    ]);
+
+    let connected = wallet::await_connection(&device(&ui), Duration::from_millis(300))
+        .await
+        .unwrap();
+
+    assert!(!connected);
+}
+
 #[test]
 fn profile_and_capabilities_cover_the_happy_sell_requirements() {
     let a = adapter();
@@ -848,3 +893,27 @@ mod pricing;
 mod take;
 #[path = "tests_trades_list.rs"]
 mod trades_list;
+
+/// The wallet entry opens the connect form while no wallet is connected,
+/// and the connected view once one is: both read back as a state.
+#[tokio::test]
+async fn the_displayed_wallet_is_read_from_whichever_view_the_entry_opens() {
+    let ui = fresh_app();
+    adapter().onboard(&device(&ui), &env()).await.unwrap();
+    ui.label(Ids::WALLET_CONNECTION, wallet::DISCONNECTED);
+    ui.on_tap(Ids::SETTINGS_WALLET, &[Ids::WALLET_NWC_URI]);
+    tap_to_settings(&ui).await;
+    let shown = adapter().displayed_wallet(&device(&ui)).await.unwrap();
+    assert!(!shown.connected);
+
+    let ui = fresh_app();
+    adapter().onboard(&device(&ui), &env()).await.unwrap();
+    ui.on_tap(Ids::SETTINGS_WALLET, &[Ids::WALLET_CONNECTION]);
+    tap_to_settings(&ui).await;
+    let shown = adapter().displayed_wallet(&device(&ui)).await.unwrap();
+    assert!(shown.connected);
+}
+
+async fn tap_to_settings(ui: &FakeUi) {
+    ui.present(&[Ids::SETTINGS_WALLET]);
+}
