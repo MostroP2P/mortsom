@@ -137,6 +137,19 @@ pub trait AppAdapter: Send + Sync {
         order: &OrderReference,
         path: PaymentPath,
     ) -> Result<PaymentHandoff, AdapterError>;
+    /// Pays the hold invoice already shown on `order`'s pay screen (left
+    /// there by [`Self::pay_hold_invoice`] on
+    /// [`PaymentPath::ExternalWallet`]) with the app's connected wallet,
+    /// returning once the app has left that screen.
+    async fn pay_with_connected_wallet(
+        &self,
+        _device: &DeviceContext<'_>,
+        _order: &OrderReference,
+    ) -> Result<(), AdapterError> {
+        Err(AdapterError::contract(
+            "paying from the pay screen with the connected wallet is not supported",
+        ))
+    }
     /// Opens the buyer invoice form and reads the actual requested sats.
     /// Implementations must not generate or submit an invoice during this read.
     async fn buyer_invoice_amount(

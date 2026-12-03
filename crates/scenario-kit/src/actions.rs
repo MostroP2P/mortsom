@@ -595,6 +595,7 @@ pub async fn wait_relay_state(
 
 #[path = "actions/hold.rs"]
 mod hold;
+mod hold_connected;
 pub use hold::{expect_hold_refunded, pay_hold_invoice, settle_hold_payment};
 #[path = "actions/bond.rs"]
 mod bond;
@@ -667,6 +668,7 @@ pub async fn provide_buyer_invoice_of(
         ctx.protect(invoice);
     }
     let hash = buyer_invoice::verify_returned(&prepared, invoice.as_ref())?;
+    buyer_invoice::confirm_from_app_wallet(ctx, actor, order, hash.as_deref())?;
     let step = ctx
         .evidence
         .checkpoint(actor.as_str(), "buyer-invoice", session.ui.as_ref())

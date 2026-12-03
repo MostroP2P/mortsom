@@ -28,8 +28,20 @@ pub async fn pay_hold_invoice(
         None,
     );
     // With a node of our own the app has no wallet to pay with: it shows
-    // the invoice and waits, and we pay it. Otherwise the app pays.
+    // the invoice and waits, and we pay it. Otherwise the app pays: from
+    // its operator's wallet, or from the one Mortsom connected it to.
     let node = ctx.node_wallet(actor);
+    if let (Some(node), Some(wallet)) = (node, ctx.app_wallet(actor)) {
+        return super::hold_connected::pay(
+            ctx,
+            actor,
+            order,
+            prepared,
+            node.as_ref(),
+            wallet.as_ref(),
+        )
+        .await;
+    }
     let path = if node.is_some() {
         PaymentPath::ExternalWallet
     } else {

@@ -6,8 +6,8 @@
 use mortsom_app_contract::{
     AppAdapter, DeviceContext, Identity, TestEnvironment, WalletConnection,
 };
-use mortsom_common::Actor;
 use mortsom_common::check::{CheckStatus, DoctorReport};
+use mortsom_common::{Actor, Secret};
 use mortsom_environment::WalletConfig;
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +58,7 @@ pub async fn bootstrap_session(
     config: &Config,
     adapter: &dyn AppAdapter,
     ctx: DeviceContext<'_>,
+    app_wallet: Option<&Secret>,
     env: &TestEnvironment,
     records: StepRecords<'_>,
     checks: &mut DoctorReport,
@@ -72,7 +73,7 @@ pub async fn bootstrap_session(
         identity: None,
         identity_after_restart: None,
         wallet: None,
-        wallet_expected: matches!(wallet, WalletConfig::Nwc { .. }),
+        wallet_expected: app_wallet.is_some() || matches!(wallet, WalletConfig::Nwc { .. }),
     };
     let mut step = ActorStep {
         actor,
@@ -101,8 +102,15 @@ pub async fn bootstrap_session(
     // path the node is Mortsom's, the app stays deliberately walletless,
     // and asking it to show a connected wallet would fail a build that is
     // behaving exactly as intended.
-    match wallet {
-        WalletConfig::Nwc { uri } => {
+    //
+    // The exception is a scenario about the app's own wallet: the run then
+    // serves the node over NWC and connects the app to that.
+    let uri = match (app_wallet, wallet) {
+        (Some(uri), _) | (None, WalletConfig::Nwc { uri }) => Some(uri),
+        (None, WalletConfig::Lnd { .. }) => None,
+    };
+    match uri {
+        Some(uri) => {
             if let Ok(wallet) = step
                 .run("nwc", adapter.configure_nwc(&ctx, actor, uri))
                 .await
@@ -113,7 +121,7 @@ pub async fn bootstrap_session(
                 outcome.wallet = Some(wallet);
             }
         }
-        WalletConfig::Lnd { .. } => {
+        None => {
             step.skip(
                 "nwc",
                 "wallet is an LND node held by Mortsom; the app has none by design",

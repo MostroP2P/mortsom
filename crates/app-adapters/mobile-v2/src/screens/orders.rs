@@ -427,12 +427,23 @@ pub async fn pay_hold_invoice(
             invoice: Some(Secret::new(invoice)),
         });
     }
-    tap(device, Ids::PAY_NWC).await?;
-    expect(device, Ids::ORDER_ADD_FAB).await?;
+    pay_with_connected_wallet(device, order).await?;
     Ok(PaymentHandoff {
         kind: PaymentPath::Nwc,
         invoice: (!invoice.is_empty()).then(|| Secret::new(invoice)),
     })
+}
+
+/// Presses "pay with wallet" on `order`'s open pay screen. The app pays,
+/// waits for the daemon to take the escrow and goes home.
+pub async fn pay_with_connected_wallet(
+    device: &DeviceContext<'_>,
+    order: &OrderReference,
+) -> Result<(), AdapterError> {
+    verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
+    tap(device, Ids::PAY_NWC).await?;
+    expect(device, Ids::ORDER_ADD_FAB).await?;
+    Ok(())
 }
 
 /// How long a just-opened screen gets to show its order id before a wrong

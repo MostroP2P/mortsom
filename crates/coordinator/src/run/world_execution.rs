@@ -40,6 +40,14 @@ impl World<'_> {
             relay: Arc::clone(observer),
             wallets: Arc::clone(wallets),
             node_wallets: self.node_wallets.clone(),
+            app_wallets: self
+                .bridges
+                .iter()
+                .map(|(label, bridge)| {
+                    let wallet: Arc<dyn mortsom_scenario_kit::AppWallet> = bridge.clone();
+                    (label.clone(), wallet)
+                })
+                .collect(),
             relay_control: Arc::new(NoRelayControl),
             solver: self
                 .solver
@@ -174,6 +182,7 @@ impl World<'_> {
         if let Some(solver) = self.solver.take() {
             solver.stop().await;
         }
+        self.stop_bridges(summary).await;
         if let Some(wallets) = self.wallets.take() {
             let payments = serde_json::json!({
                 "observations": wallets.snapshot(),
@@ -230,7 +239,12 @@ impl World<'_> {
         self.timings.persist(self.artifacts, ui);
     }
 
-    fn evidence_failed(&self, summary: &mut RunSummary, file: &str, error: std::io::Error) {
+    pub(super) fn evidence_failed(
+        &self,
+        summary: &mut RunSummary,
+        file: &str,
+        error: std::io::Error,
+    ) {
         let detail = self
             .artifacts
             .redact(&format!("cannot persist {file}: {error}"));

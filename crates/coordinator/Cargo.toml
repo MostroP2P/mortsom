@@ -22,6 +22,7 @@ mortsom-environment = { workspace = true }
 mortsom-observers = { workspace = true }
 mortsom-scenario-kit = { workspace = true }
 mortsom-solver = { workspace = true }
+mortsom-nwc-bridge = { workspace = true }
 mortsom-adapter-mobile-v2 = { workspace = true }
 mortsom-adapter-cli = { workspace = true }
 mortsom-cli-driver = { workspace = true }

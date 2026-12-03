@@ -179,18 +179,19 @@ fn the_gate_asks_for_the_controls_the_run_will_actually_drive() {
 
     // The app pays: it must be able to.
     let no_nwc = without(Capability::Nwc);
-    let (runnable, skipped) = gate_capabilities(&no_nwc, &[happy], ManualPayments::NONE);
+    let (runnable, skipped) = gate_capabilities(&no_nwc, &[happy], ManualPayments::NONE, UNBRIDGED);
     assert!(runnable.is_empty());
     assert!(reason(&skipped).contains("nwc"), "{}", reason(&skipped));
 
     // Mortsom pays for both: the app's own wallet is never reached.
-    let (runnable, skipped) = gate_capabilities(&no_nwc, &[happy], ManualPayments::BOTH);
+    let (runnable, skipped) = gate_capabilities(&no_nwc, &[happy], ManualPayments::BOTH, UNBRIDGED);
     assert_eq!(runnable.len(), 1, "{skipped:?}");
     assert!(skipped.is_empty());
 
     // But the controls Mortsom drives by hand must exist.
     let no_manual = without(Capability::ExternalWallet);
-    let (runnable, skipped) = gate_capabilities(&no_manual, &[happy], ManualPayments::BOTH);
+    let (runnable, skipped) =
+        gate_capabilities(&no_manual, &[happy], ManualPayments::BOTH, UNBRIDGED);
     assert!(runnable.is_empty());
     assert!(
         reason(&skipped).contains("external-wallet"),
@@ -213,8 +214,12 @@ fn a_mixed_run_still_gates_on_the_wallet_the_other_actor_pays_with() {
         bob: false,
     };
 
-    let (runnable, skipped) =
-        gate_capabilities(&without(Capability::Nwc), &[happy], alice_on_a_node);
+    let (runnable, skipped) = gate_capabilities(
+        &without(Capability::Nwc),
+        &[happy],
+        alice_on_a_node,
+        UNBRIDGED,
+    );
 
     assert!(runnable.is_empty(), "bob's app still pays through NWC");
     match &skipped[0].outcome {
@@ -259,7 +264,7 @@ fn a_scenario_about_the_connected_wallet_is_skipped_when_mortsom_pays_by_hand() 
     let cancel = mortsom_scenario_kit::registry::find("nwc_cancel_payment").unwrap();
     let full = FakeAdapter::full();
 
-    let (runnable, skipped) = gate_capabilities(&full, &[cancel], ManualPayments::BOTH);
+    let (runnable, skipped) = gate_capabilities(&full, &[cancel], ManualPayments::BOTH, UNBRIDGED);
 
     assert!(runnable.is_empty(), "the NWC path is not reachable here");
     match &skipped[0].outcome {
@@ -271,9 +276,68 @@ fn a_scenario_about_the_connected_wallet_is_skipped_when_mortsom_pays_by_hand() 
     }
 
     // On the wallet it is about, it runs.
-    let (runnable, skipped) = gate_capabilities(&full, &[cancel], ManualPayments::NONE);
+    let (runnable, skipped) = gate_capabilities(&full, &[cancel], ManualPayments::NONE, UNBRIDGED);
     assert_eq!(runnable.len(), 1, "{skipped:?}");
 }
+
+/// On a stack Mortsom owns, the Linux run serves each node over NWC and
+/// connects the app to it, so the scenario runs even though the configured
+/// wallets are nodes; the app's own wallet is then what it must support.
+#[test]
+fn a_scenario_about_the_connected_wallet_runs_on_a_wallet_the_run_provides() {
+    mortsom_scenarios::link();
+    let cancel = mortsom_scenario_kit::registry::find("nwc_cancel_payment").unwrap();
+    let bridged = AppWallets {
+        bridged: true,
+        platform: mortsom_desktop_driver::Platform::Linux,
+    };
+
+    let (runnable, skipped) = gate_capabilities(
+        &FakeAdapter::full(),
+        &[cancel],
+        ManualPayments::BOTH,
+        bridged,
+    );
+    assert_eq!(runnable.len(), 1, "{skipped:?}");
+
+    let (runnable, skipped) = gate_capabilities(
+        &without(Capability::Nwc),
+        &[cancel],
+        ManualPayments::BOTH,
+        bridged,
+    );
+    assert!(runnable.is_empty());
+    match &skipped[0].outcome {
+        Outcome::Skipped { reason } => assert!(reason.contains("nwc"), "{reason}"),
+        other => panic!("expected a skip, got {other:?}"),
+    }
+}
+
+/// The app's Web build has no NWC wallet: the skip says so rather than
+/// pointing at the stack.
+#[test]
+fn a_scenario_about_the_connected_wallet_is_skipped_on_web_with_that_reason() {
+    mortsom_scenarios::link();
+    let cancel = mortsom_scenario_kit::registry::find("nwc_cancel_payment").unwrap();
+    let web = AppWallets {
+        bridged: false,
+        platform: mortsom_desktop_driver::Platform::Web,
+    };
+
+    let (_, skipped) =
+        gate_capabilities(&FakeAdapter::full(), &[cancel], ManualPayments::BOTH, web);
+
+    match &skipped[0].outcome {
+        Outcome::Skipped { reason } => assert!(reason.contains("only on Linux"), "{reason}"),
+        other => panic!("expected a skip, got {other:?}"),
+    }
+}
+
+/// No owned stack, no wallet to provide.
+const UNBRIDGED: AppWallets = AppWallets {
+    bridged: false,
+    platform: mortsom_desktop_driver::Platform::Linux,
+};
 
 /// An adapter that supports everything but `dropped`.
 fn without(dropped: Capability) -> FakeAdapter {
@@ -669,4 +733,31 @@ async fn a_run_refused_after_its_preflight_still_records_its_timings() {
         .collect();
     assert_eq!(phases, ["preflight"]);
     assert_eq!(timings["ui"], serde_json::json!({}));
+}
+
+/// A run whose apps are connected to a wallet cannot also hold scenarios
+/// that pay by hand; alone, a connected-wallet scenario keeps its run.
+#[test]
+fn connected_wallet_scenarios_need_a_run_of_their_own() {
+    mortsom_scenarios::link();
+    let cancel = mortsom_scenario_kit::registry::find("nwc_cancel_payment").unwrap();
+    let happy = mortsom_scenario_kit::registry::find("happy_sell").unwrap();
+
+    let (runnable, skipped) = app_wallet::gate_mixed("v2", vec![cancel, happy], true);
+    assert_eq!(
+        runnable.iter().map(|d| d.name).collect::<Vec<_>>(),
+        ["happy_sell"]
+    );
+    assert_eq!(skipped[0].name, "nwc_cancel_payment");
+
+    let (runnable, skipped) = app_wallet::gate_mixed("v2", vec![cancel], true);
+    assert_eq!(runnable.len(), 1);
+    assert!(skipped.is_empty());
+
+    let (runnable, _) = app_wallet::gate_mixed("v2", vec![cancel, happy], false);
+    assert_eq!(
+        runnable.len(),
+        2,
+        "nothing is connected without a provided wallet"
+    );
 }

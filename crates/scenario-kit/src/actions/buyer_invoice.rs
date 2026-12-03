@@ -4,6 +4,7 @@ use mortsom_common::Actor;
 use mortsom_common::Secret;
 use mortsom_observers::wallet::{amount_msats_of, expiry_secs_of, payment_hash_of};
 
+use crate::app_wallet::{WalletDisposition, WalletMethod};
 use crate::{Context, ScenarioError, journal::RecoveryEvent};
 
 /// Which invoice the buyer's node issues for the payout.
@@ -40,7 +41,10 @@ pub(super) async fn prepare(
     order: &OrderReference,
     kind: BuyerInvoice,
 ) -> Result<Prepared, ScenarioError> {
-    let Some(node) = ctx.node_wallet(actor) else {
+    // An app with a connected wallet asks it for the invoice itself; the
+    // node it lands on is checked afterwards ([`confirm_from_app_wallet`]).
+    let connected = ctx.app_wallet(actor).is_some() && kind == BuyerInvoice::Standard;
+    let Some(node) = ctx.node_wallet(actor).filter(|_| !connected) else {
         return Ok(Prepared {
             invoice: None,
             expected: None,
@@ -49,19 +53,7 @@ pub(super) async fn prepare(
     let session = ctx.actor(actor)?;
     let device = session.device(ctx.ui_timeout);
     let requested = ctx.adapter.buyer_invoice_amount(&device, order).await?;
-    // A fixed order's payout can never exceed the sats the maker named. An
-    // order the daemon prices (market, range) has no such number: there the
-    // bound is the per-order spend cap the operator set.
-    let cap = if order.priced_by_daemon {
-        ctx.budget
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .caps()
-            .max_order_sats
-    } else {
-        ctx.amount_sats
-    };
-    validate_request(requested, cap)?;
+    validate_request(requested, payout_cap(ctx, order))?;
     let memo = format!("mortsom {}", order.id);
     let invoice = match kind {
         BuyerInvoice::Standard => node.make_invoice(requested, &memo).await,
@@ -93,6 +85,65 @@ pub(super) async fn prepare(
         invoice: Some(invoice),
         expected: Some((hash, requested)),
     })
+}
+
+/// The invoice the app generated through its connected wallet must be one
+/// that wallet issued on the actor's node, within the order cap: anything
+/// else would be a payout Mortsom cannot observe or recover. Once proven,
+/// it is journaled like an invoice Mortsom issued itself.
+pub(super) fn confirm_from_app_wallet(
+    ctx: &Context,
+    actor: Actor,
+    order: &OrderReference,
+    hash: Option<&str>,
+) -> Result<(), ScenarioError> {
+    let Some(wallet) = ctx.app_wallet(actor) else {
+        return Ok(());
+    };
+    let hash = hash.ok_or_else(|| {
+        ScenarioError::product("the app did not expose the invoice its connected wallet generated")
+    })?;
+    let issued = wallet
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|r| {
+            r.method == WalletMethod::MakeInvoice
+                && r.disposition == WalletDisposition::Served
+                && r.payment_hash.as_deref() == Some(hash)
+        })
+        .ok_or_else(|| {
+            ScenarioError::product(
+                "the app handed in a buyer invoice its connected wallet never issued",
+            )
+        })?;
+    let amount = issued.amount_sats.unwrap_or(0);
+    validate_request(amount, payout_cap(ctx, order))?;
+    ctx.journal
+        .record(RecoveryEvent::PaymentExpected {
+            order_id: order.id.clone(),
+            wallet: actor.as_str().into(),
+            hash: hash.to_owned(),
+            incoming: true,
+            amount_sats: amount,
+            bond: false,
+        })
+        .map_err(ScenarioError::environment)
+}
+
+/// A fixed order's payout can never exceed the sats the maker named. An
+/// order the daemon prices (market, range) has no such number: there the
+/// bound is the per-order spend cap the operator set.
+fn payout_cap(ctx: &Context, order: &OrderReference) -> u64 {
+    if order.priced_by_daemon {
+        ctx.budget
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .caps()
+            .max_order_sats
+    } else {
+        ctx.amount_sats
+    }
 }
 
 fn validate_request(requested: u64, cap: u64) -> Result<(), ScenarioError> {
@@ -200,5 +251,78 @@ mod tests {
         let error = validate_expiry(&invoice, 120).unwrap_err();
         assert!(error.message.contains("60s lifetime"), "{error}");
         assert!(validate_expiry(&Secret::new("not-an-invoice"), 120).is_err());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod connected_tests {
+    use std::sync::{Arc, Mutex};
+
+    use mortsom_app_contract::{OrderKind, OrderState};
+
+    use super::*;
+    use crate::app_wallet::WalletRequest;
+    use crate::test_support::{LoggedWallet, StateAdapter, context};
+
+    fn order() -> OrderReference {
+        OrderReference {
+            id: "o1".into(),
+            kind: Some(OrderKind::Sell),
+            priced_by_daemon: false,
+        }
+    }
+
+    fn issued(hash: &str, sats: u64, disposition: WalletDisposition) -> WalletRequest {
+        WalletRequest {
+            method: WalletMethod::MakeInvoice,
+            payment_hash: Some(hash.into()),
+            amount_sats: Some(sats),
+            disposition,
+        }
+    }
+
+    fn ctx_with(wallet: Arc<LoggedWallet>) -> Context {
+        let mut ctx = context(Arc::new(StateAdapter(Mutex::new(OrderState::Taken))));
+        ctx.amount_sats = 10;
+        ctx.app_wallets.insert("bob".into(), wallet);
+        ctx
+    }
+
+    #[test]
+    fn accepts_an_invoice_the_connected_wallet_issued_within_the_order() {
+        let wallet = Arc::new(LoggedWallet::default());
+        wallet
+            .log
+            .lock()
+            .unwrap()
+            .push(issued("ff", 10, WalletDisposition::Served));
+        let ctx = ctx_with(wallet);
+
+        assert!(confirm_from_app_wallet(&ctx, Actor::Bob, &order(), Some("ff")).is_ok());
+    }
+
+    #[test]
+    fn refuses_an_invoice_the_wallet_never_issued_or_one_over_the_order() {
+        let wallet = Arc::new(LoggedWallet::default());
+        wallet.log.lock().unwrap().extend([
+            issued("aa", 11, WalletDisposition::Served),
+            issued("bb", 10, WalletDisposition::Faulted("INTERNAL".into())),
+        ]);
+        let ctx = ctx_with(wallet);
+
+        for hash in [Some("aa"), Some("bb"), Some("cc"), None] {
+            assert!(
+                confirm_from_app_wallet(&ctx, Actor::Bob, &order(), hash).is_err(),
+                "{hash:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_actor_without_a_connected_wallet_has_nothing_to_confirm() {
+        let ctx = ctx_with(Arc::new(LoggedWallet::default()));
+
+        assert!(confirm_from_app_wallet(&ctx, Actor::Alice, &order(), None).is_ok());
     }
 }

@@ -179,6 +179,14 @@ impl AppAdapter for MobileV2Adapter {
         orders::pay_hold_invoice(device, order, path).await
     }
 
+    async fn pay_with_connected_wallet(
+        &self,
+        device: &DeviceContext<'_>,
+        order: &OrderReference,
+    ) -> Result<(), AdapterError> {
+        orders::pay_with_connected_wallet(device, order).await
+    }
+
     async fn buyer_invoice_amount(
         &self,
         device: &DeviceContext<'_>,

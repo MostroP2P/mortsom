@@ -364,6 +364,12 @@ pub struct Context {
     /// Mortsom issues the buyer invoice and pays the hold invoice through
     /// the app's manual controls instead.
     pub node_wallets: BTreeMap<String, Arc<dyn NodeWallet>>,
+    /// The NWC wallet each app is connected to, keyed by actor label, when
+    /// Mortsom provides it (`ScenarioDef::needs_app_wallet` on a stack it
+    /// owns). Such an actor also has its node in [`Self::node_wallets`]:
+    /// the app pays and invoices through the connected wallet, and the node
+    /// underneath is still what Mortsom observes and recovers on.
+    pub app_wallets: BTreeMap<String, Arc<dyn crate::app_wallet::AppWallet>>,
     /// The run's dispute solver, when the runner registered one.
     ///
     /// `None` on a run without one: a scenario that needs it is skipped
@@ -424,6 +430,14 @@ impl Context {
     /// `None` means the app has its own wallet and pays for itself.
     pub fn node_wallet(&self, actor: Actor) -> Option<&Arc<dyn NodeWallet>> {
         self.node_wallets.get(actor.as_str())
+    }
+
+    /// The NWC wallet Mortsom connected `actor`'s app to, when it did.
+    ///
+    /// `Some` means the app pays and invoices itself, through a wallet that
+    /// pays only what the scenario authorizes.
+    pub fn app_wallet(&self, actor: Actor) -> Option<&Arc<dyn crate::app_wallet::AppWallet>> {
+        self.app_wallets.get(actor.as_str())
     }
 
     /// The run's dispute solver; an environment error without one.

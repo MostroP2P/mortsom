@@ -449,6 +449,7 @@ impl Fixture {
             actors,
             relay,
             node_wallets,
+            app_wallets: std::collections::BTreeMap::new(),
             wallets: Arc::new(WalletObserver::new(wallets)),
             env: mortsom_app_contract::TestEnvironment {
                 mostro_pubkey: adapter.keys.public_key().to_hex(),

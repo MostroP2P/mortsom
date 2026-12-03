@@ -30,6 +30,9 @@ pub mod files {
     pub const RELAY_EVENTS: &str = "relay-events.jsonl";
     /// Wallet payment observations.
     pub const WALLET_PAYMENTS: &str = "wallet-payments.json";
+    /// What each app asked of the NWC wallet the run connected it to:
+    /// methods, hashes, amounts and dispositions, never an invoice.
+    pub const NWC_REQUESTS: &str = "nwc-requests.json";
     /// Device logcat.
     pub const DEVICE_LOGCAT: &str = "device-logcat.txt";
     /// Cleanup result.
