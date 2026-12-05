@@ -85,14 +85,15 @@ pub async fn nwc_cancel_payment(ctx: &Context) -> Result<(), ScenarioError> {
 }
 
 /// Alice's wallet answers `INSUFFICIENT_BALANCE`: her app falls back to
-/// its manual pay screen, she pays the escrow by hand, and the trade
-/// completes.
+/// its manual pay screen and says so, she pays the escrow by hand, and the
+/// trade completes.
 pub async fn nwc_payment_refused_then_manual(ctx: &Context) -> Result<(), ScenarioError> {
     pay_by_hand_after(ctx, WalletFault::Fail(WalletErrorCode::InsufficientBalance)).await
 }
 
 /// Alice's wallet never answers: after its own wait her app falls back to
-/// the manual pay screen, she pays by hand, and the trade completes.
+/// the manual pay screen and says the wallet timed out, she pays by hand,
+/// and the trade completes.
 pub async fn nwc_wallet_unreachable_then_manual(ctx: &Context) -> Result<(), ScenarioError> {
     pay_by_hand_after(ctx, WalletFault::Silent).await
 }

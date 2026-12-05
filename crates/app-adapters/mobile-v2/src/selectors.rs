@@ -131,6 +131,9 @@ impl Ids {
     pub const PAY_ORDER_ID: &'static str = "pay.order_id";
     pub const PAY_NWC: &'static str = "pay.nwc";
     pub const PAY_CANCEL: &'static str = "pay.cancel";
+    /// Readout: why the connected wallet did not pay, on the manual pay
+    /// screen the app fell back to, as a stable word (app#955).
+    pub const PAY_NWC_ERROR: &'static str = "pay.nwc.error";
     // Anti-abuse bond: the pay-bond screen a take lands on when the node
     // asks for a bond, and the trade detail's way back to it.
     pub const TRADE_PAY_BOND: &'static str = "trade.payBond";
@@ -246,6 +249,7 @@ impl Ids {
         Self::PAY_ORDER_ID,
         Self::PAY_NWC,
         Self::PAY_CANCEL,
+        Self::PAY_NWC_ERROR,
         Self::TRADE_PAY_BOND,
         Self::MY_ORDER_PAY_BOND,
         Self::BOND_INVOICE_TEXT,

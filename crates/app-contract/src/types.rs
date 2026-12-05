@@ -258,7 +258,28 @@ pub enum WalletPayment {
     Paid,
     /// The app gave up on its wallet and now offers the invoice to be paid
     /// by hand, still on the same order's pay screen.
-    FellBackToManual,
+    FellBackToManual {
+        /// Why, as the app told the user; `None` when it said nothing.
+        reason: Option<WalletPayFailure>,
+    },
+}
+
+/// Why the app's connected wallet did not pay, as the app reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WalletPayFailure {
+    /// The wallet answered `INSUFFICIENT_BALANCE`.
+    InsufficientBalance,
+    /// The wallet answered `QUOTA_EXCEEDED`.
+    QuotaExceeded,
+    /// The wallet answered `RESTRICTED`.
+    Restricted,
+    /// The wallet answered `PAYMENT_FAILED`.
+    PaymentFailed,
+    /// The wallet did not answer in time.
+    Timeout,
+    /// Any other error.
+    Other,
 }
 
 /// Which path the app used to pay.

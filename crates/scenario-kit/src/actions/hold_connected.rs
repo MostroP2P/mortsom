@@ -32,7 +32,10 @@ pub(super) async fn pay(
         .pay_with_connected_wallet(&device, order)
         .await?;
     let reservation = prepared.into_reservation();
-    if outcome == mortsom_app_contract::WalletPayment::FellBackToManual {
+    if matches!(
+        outcome,
+        mortsom_app_contract::WalletPayment::FellBackToManual { .. }
+    ) {
         mark_in_flight(ctx, &reservation, Some(hold.hash.clone()));
         return Err(ScenarioError::product(format!(
             "the app fell back to manual payment for order {}; its wallet answered: {}",
