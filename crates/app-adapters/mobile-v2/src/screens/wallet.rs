@@ -83,6 +83,11 @@ pub async fn await_connection(
             return Ok(true);
         }
         if tokio::time::Instant::now() >= deadline {
+            // The form may have left between the looks above: one that is
+            // gone at the deadline is a wallet that connected.
+            if !present(device, Ids::WALLET_NWC_URI).await? {
+                return Ok(displayed(device).await?.connected);
+            }
             return Ok(false);
         }
         tokio::time::sleep(SCREEN_POLL).await;
