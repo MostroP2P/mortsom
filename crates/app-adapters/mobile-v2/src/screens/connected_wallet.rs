@@ -2,11 +2,13 @@
 //! and generating the buyer invoice, each ending either with the app on
 //! the trade or with it falling back to its manual controls.
 
-use mortsom_app_contract::{AdapterError, DeviceContext, OrderReference, WalletPayment};
+use mortsom_app_contract::{
+    AdapterError, DeviceContext, OrderReference, WalletPayFailure, WalletPayment,
+};
 use mortsom_common::Secret;
 
 use super::orders::verify_order_id;
-use super::{SCREEN_POLL, label, present, tap};
+use super::{SCREEN_POLL, appears_within, label, label_if_present, present, tap};
 use crate::selectors::Ids;
 
 /// How long the app may wait on its wallet: it gives each NWC request 30
@@ -33,7 +35,8 @@ pub async fn pay(
             && present(device, Ids::PAY_ORDER_ID).await?
         {
             verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
-            return Ok(WalletPayment::FellBackToManual);
+            let reason = fallback_reason(device).await?;
+            return Ok(WalletPayment::FellBackToManual { reason });
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(AdapterError::contract(format!(
@@ -44,6 +47,39 @@ pub async fn pay(
         }
         tokio::time::sleep(SCREEN_POLL).await;
     }
+}
+
+/// Why the app says its wallet did not pay, read off the manual pay
+/// screen it fell back to; `None` when it says nothing. The notice is
+/// drawn with the QR, so a short settle is enough to tell absent from late.
+async fn fallback_reason(
+    device: &DeviceContext<'_>,
+) -> Result<Option<WalletPayFailure>, AdapterError> {
+    if !appears_within(device, Ids::PAY_NWC_ERROR, super::orders::ID_SETTLE).await? {
+        return Ok(None);
+    }
+    let Some(word) = label_if_present(device, Ids::PAY_NWC_ERROR).await? else {
+        return Ok(None);
+    };
+    parse_failure(word.trim()).map(Some).ok_or_else(|| {
+        AdapterError::contract(format!(
+            "`{}` reads {word:?}, which is not a reason the contract names",
+            Ids::PAY_NWC_ERROR
+        ))
+    })
+}
+
+/// The contract's words for [`WalletPayFailure`].
+fn parse_failure(word: &str) -> Option<WalletPayFailure> {
+    Some(match word {
+        "insufficient-balance" => WalletPayFailure::InsufficientBalance,
+        "quota-exceeded" => WalletPayFailure::QuotaExceeded,
+        "restricted" => WalletPayFailure::Restricted,
+        "payment-failed" => WalletPayFailure::PaymentFailed,
+        "timeout" => WalletPayFailure::Timeout,
+        "other" => WalletPayFailure::Other,
+        _ => return None,
+    })
 }
 
 /// Waits, on the invoice screen just opened, for the app to generate the

@@ -487,10 +487,61 @@ async fn a_wallet_that_fails_leaves_the_seller_on_the_manual_pay_screen() {
         .await
         .unwrap();
 
+    // An app that says nothing about why: no reason to report.
     assert_eq!(
         outcome,
-        mortsom_app_contract::WalletPayment::FellBackToManual
+        mortsom_app_contract::WalletPayment::FellBackToManual { reason: None }
     );
+}
+
+/// Since app#955 the manual pay screen says why the wallet did not pay,
+/// in `pay.nwc.error`; the fallback carries that reason.
+#[tokio::test]
+async fn a_wallet_fallback_carries_the_reason_the_app_gives() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+    ui.on_tap(Ids::PAY_NWC, &[Ids::PAY_INVOICE_TEXT, Ids::PAY_NWC_ERROR]);
+    ui.on_tap_hide(Ids::PAY_NWC, &[Ids::PAY_NWC]);
+    ui.label(Ids::PAY_NWC_ERROR, "insufficient-balance");
+
+    let outcome = a
+        .pay_with_connected_wallet(&device(&ui), &order)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        outcome,
+        mortsom_app_contract::WalletPayment::FellBackToManual {
+            reason: Some(mortsom_app_contract::WalletPayFailure::InsufficientBalance)
+        }
+    );
+}
+
+/// A reason word outside the contract is the app breaking it, not a
+/// reason to guess at.
+#[tokio::test]
+async fn an_unknown_wallet_failure_word_is_a_contract_failure() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+    ui.on_tap(Ids::PAY_NWC, &[Ids::PAY_INVOICE_TEXT, Ids::PAY_NWC_ERROR]);
+    ui.on_tap_hide(Ids::PAY_NWC, &[Ids::PAY_NWC]);
+    ui.label(Ids::PAY_NWC_ERROR, "Saldo insuficiente");
+
+    let err = a
+        .pay_with_connected_wallet(&device(&ui), &order)
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        err.category,
+        mortsom_common::FailureCategory::AutomationContract,
+        "{err}"
+    );
+    assert!(err.to_string().contains("pay.nwc.error"), "{err}");
 }
 
 #[tokio::test]
