@@ -68,6 +68,26 @@ pub async fn label(device: &DeviceContext<'_>, id: &str) -> Result<String, Adapt
         .map_err(|e| AdapterError::infrastructure(format!("read `{id}`: {e}")))
 }
 
+/// The label of `id` while it is on screen, or `None` once it is not.
+///
+/// A readout the app withdraws -- a verdict it judges again, a form it
+/// leaves -- can be found by one look and gone by the read. A failed read
+/// of a readout that has left is no readout; one that is still there is a
+/// real failure.
+pub async fn label_if_present(
+    device: &DeviceContext<'_>,
+    id: &str,
+) -> Result<Option<String>, AdapterError> {
+    if !present(device, id).await? {
+        return Ok(None);
+    }
+    match device.ui.label_of(id).await {
+        Ok(label) => Ok(Some(label)),
+        Err(_) if !present(device, id).await? => Ok(None),
+        Err(e) => Err(AdapterError::infrastructure(format!("read `{id}`: {e}"))),
+    }
+}
+
 /// Waits until one of `ids` is on screen and answers which, or `None`
 /// when the UI timeout passes with none of them there.
 ///

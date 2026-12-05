@@ -4,7 +4,7 @@ use mortsom_app_contract::{AdapterError, DeviceContext, WalletConnection};
 use mortsom_common::Secret;
 
 use super::connected_wallet::WALLET_PATIENCE;
-use super::{SCREEN_POLL, first_present, label, present, tap, type_into};
+use super::{SCREEN_POLL, first_present, label, label_if_present, present, tap, type_into};
 use crate::selectors::Ids;
 
 /// Label of `wallet.connection` when connected.
@@ -74,12 +74,20 @@ pub async fn await_connection(
         if !present(device, Ids::WALLET_NWC_URI).await? {
             return Ok(displayed(device).await?.connected);
         }
-        if present(device, Ids::WALLET_CONNECTION).await?
-            && label(device, Ids::WALLET_CONNECTION).await? == CONNECTED
+        // The form takes its readout along when it leaves on success, so
+        // the read may find it gone; the next look sees the form left.
+        if label_if_present(device, Ids::WALLET_CONNECTION)
+            .await?
+            .is_some_and(|l| l == CONNECTED)
         {
             return Ok(true);
         }
         if tokio::time::Instant::now() >= deadline {
+            // The form may have left between the looks above: one that is
+            // gone at the deadline is a wallet that connected.
+            if !present(device, Ids::WALLET_NWC_URI).await? {
+                return Ok(displayed(device).await?.connected);
+            }
             return Ok(false);
         }
         tokio::time::sleep(SCREEN_POLL).await;

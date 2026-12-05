@@ -427,6 +427,42 @@ async fn a_wallet_that_never_connects_is_reported_disconnected() {
     assert!(!connected);
 }
 
+/// The app leaves the connect form the moment the wallet answers, taking
+/// its readout with it. A readout found by one look and gone by the read
+/// is a form on its way out, not a broken screen (2026-12-05, Linux: Bob's
+/// bootstrap failed reading `wallet.connection` with the bridge having
+/// served the app's `get_info` and `get_balance`).
+#[tokio::test]
+async fn a_connection_readout_that_vanishes_as_it_is_read_is_waited_past() {
+    let ui = fresh_app();
+    ui.label(Ids::WALLET_CONNECTION, wallet::DISCONNECTED);
+    ui.present(&[
+        Ids::WALLET_NWC_URI,
+        Ids::WALLET_NWC_CONNECT,
+        Ids::WALLET_CONNECTION,
+    ]);
+    ui.vanishes_after(Ids::WALLET_CONNECTION, 1);
+
+    let connected = wallet::await_connection(&device(&ui), Duration::from_millis(300)).await;
+
+    assert!(matches!(connected, Ok(false)), "{connected:?}");
+}
+
+/// A form that leaves on the last look before the patience runs out is a
+/// wallet that connected, not one that timed out.
+#[tokio::test]
+async fn a_form_that_leaves_at_the_deadline_reads_the_connection_back() {
+    let ui = fresh_app();
+    ui.present(&[Ids::WALLET_NWC_URI, Ids::SETTINGS_WALLET]);
+    ui.vanishes_after(Ids::WALLET_NWC_URI, 1);
+    ui.label(Ids::WALLET_CONNECTION, wallet::CONNECTED);
+    ui.on_tap(Ids::SETTINGS_WALLET, &[Ids::WALLET_CONNECTION]);
+
+    let connected = wallet::await_connection(&device(&ui), Duration::ZERO).await;
+
+    assert!(matches!(connected, Ok(true)), "{connected:?}");
+}
+
 #[test]
 fn profile_and_capabilities_cover_the_happy_sell_requirements() {
     let a = adapter();

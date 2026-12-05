@@ -705,23 +705,29 @@ async fn detail_actions(device: &DeviceContext<'_>) -> Result<Vec<String>, Adapt
 /// Cancels the order while the seller is being asked to pay the hold
 /// invoice.
 ///
-/// The pay screen offers Cancel only on the manual path; with a wallet
-/// connected the auto-pay widget covers the screen and the only way out is
-/// the trade detail. Both end in the same confirmation dialog, so the
-/// outcome is the same either way.
+/// The pay screen offers Cancel on both paths: the manual form under its
+/// invoice, the connected wallet's form under its pay button (app#954).
+/// Every way ends in the same confirmation dialog, so the outcome is the
+/// same either way.
 pub async fn cancel_payment(
     device: &DeviceContext<'_>,
     order: &OrderReference,
 ) -> Result<(), AdapterError> {
     // With a wallet connected, the maker who sells reopens the trade on the
-    // wallet's pay form, which draws no cancel: there is no way out before
-    // paying, and that is the product's answer, not a screen not found.
-    // Only the screen the row opens can say so: a failure to get there is
-    // the navigation's, whatever was on screen before.
+    // wallet's pay form, and cancels there. A form that draws no cancel
+    // leaves no way out before paying: that is the product's answer, not a
+    // screen not found. Only the screen the row opens can say so: a
+    // failure to get there is the navigation's, whatever was on screen
+    // before.
     tap_trade_row(device, order).await?;
     let opened = first_present(device, &[Ids::ORDER_STATUS, Ids::PAY_NWC]).await?;
-    if opened == Some(Ids::PAY_NWC) && !present(device, Ids::PAY_CANCEL).await? {
+    if opened == Some(Ids::PAY_NWC) {
         verify_order_id(device, Ids::PAY_ORDER_ID, order).await?;
+        // The form can draw its cancel a frame after its pay button.
+        if super::appears_within(device, Ids::PAY_CANCEL, ID_SETTLE).await? {
+            tap(device, Ids::PAY_CANCEL).await?;
+            return tap(device, Ids::TRADE_CANCEL_CONFIRM).await;
+        }
         return Err(AdapterError::product(format!(
             "order {} reopens on the connected wallet's pay form, which offers no \
              cancel: the seller cannot cancel before paying",

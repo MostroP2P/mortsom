@@ -424,6 +424,37 @@ async fn a_wallet_pay_form_without_a_cancel_is_a_product_failure() {
     assert!(err.to_string().contains("cancel"), "{err}");
 }
 
+/// Since app#954 the wallet's pay form carries the trade's cancel too:
+/// the seller cancels there instead of being sent to a detail the trade
+/// no longer opens on (2026-12-05, Linux: nwc_cancel_payment waited for
+/// `order.status` with `pay.cancel` on screen).
+#[tokio::test]
+async fn a_seller_cancels_from_the_wallet_pay_form() {
+    let ui = taken_with_a_connected_wallet();
+    let order = OrderReference::with_kind("o1", OrderKind::Buy);
+    let a = adapter();
+    a.find_and_take_order(&device(&ui), &order).await.unwrap();
+    ui.present(&[Ids::NAV_TRADES, "trades.item.o1", Ids::APPBAR_BACK]);
+    ui.on_tap(Ids::APPBAR_BACK, &[Ids::ORDER_ADD_FAB]);
+    ui.on_tap_hide(Ids::APPBAR_BACK, &[Ids::PAY_NWC, PAY_ORDER_ID]);
+    ui.on_tap(
+        "trades.item.o1",
+        &[Ids::PAY_NWC, PAY_ORDER_ID, Ids::PAY_CANCEL],
+    );
+    ui.on_tap(Ids::PAY_CANCEL, &[Ids::TRADE_CANCEL_CONFIRM]);
+    ui.on_tap(Ids::TRADE_CANCEL_CONFIRM, &[Ids::ORDER_ADD_FAB]);
+
+    a.cancel_payment(&device(&ui), &order).await.unwrap();
+
+    let calls = ui.calls();
+    assert!(calls.iter().any(|c| c == "tap pay.cancel"), "{calls:?}");
+    assert!(
+        calls.iter().any(|c| c == "tap trade.cancel.confirm"),
+        "{calls:?}"
+    );
+    assert!(!calls.iter().any(|c| c == "tap pay.nwc"), "{calls:?}");
+}
+
 #[tokio::test]
 async fn a_wallet_payment_ends_on_the_trade_detail() {
     let ui = taken_with_a_connected_wallet();
