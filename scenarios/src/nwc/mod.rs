@@ -73,11 +73,14 @@ pub async fn nwc_happy_buy(ctx: &Context) -> Result<(), ScenarioError> {
 }
 
 /// The seller opens the pay screen and cancels instead of paying: the
-/// wallet is never asked to pay and the order is cancelled for both.
+/// wallet is never asked to pay and the order is cancelled for both. It
+/// never went active, so the relay is the proof and each app only has to
+/// let go of the trade: app v2 drops it rather than showing it cancelled.
 pub async fn nwc_cancel_payment(ctx: &Context) -> Result<(), ScenarioError> {
     let taken = flow::create_and_take(ctx).await?;
     cancel_payment(ctx, Actor::Alice, &taken.order).await?;
-    flow::expect_cancelled(ctx, &taken.order, &Actor::ALL).await?;
+    flow::expect_cancelled_before_active(ctx, Actor::Alice, &taken.order).await?;
+    actions::expect_closed(ctx, Actor::Bob, &taken.order, ctx.state_timeout).await?;
     actions::expect_no_wallet_payment(ctx, Actor::Alice)
 }
 
