@@ -4,7 +4,8 @@
 use super::hold::{InFlight, accept_in_flight};
 use super::hold_connected::{describe_attempts, read_and_journal, record_step};
 use super::*;
-use crate::app_wallet::{AppWallet, WalletDisposition, WalletFault, WalletMethod};
+use crate::app_wallet::{AppWallet, WalletDisposition, WalletErrorCode, WalletFault, WalletMethod};
+use mortsom_app_contract::{WalletPayFailure, WalletPayment};
 
 /// The connected wallet Mortsom gave `actor`, or an environment error.
 pub fn connected_wallet(ctx: &Context, actor: Actor) -> Result<&dyn AppWallet, ScenarioError> {
@@ -38,7 +39,7 @@ pub async fn pay_hold_invoice_after_wallet_fails(
     let session = ctx.actor(actor)?;
     let mut prepared = hold_budget::PreparedReservation::reserve(ctx, &order.id, ctx.amount_sats)?;
     wallet.inject(WalletMethod::PayInvoice, fault);
-    expect_fallback(ctx, actor, order, wallet).await?;
+    expect_fallback(ctx, actor, order, wallet, fault).await?;
     let hold = read_and_journal(ctx, actor, order, &mut prepared, node.as_ref()).await?;
     expect_attempt_failed(wallet, &hold.hash)?;
     prepared.payment_may_start(Some(hold.hash.clone()))?;
@@ -70,26 +71,59 @@ pub async fn pay_hold_invoice_after_wallet_fails(
 }
 
 /// Presses pay with wallet and expects the app to fall back to its manual
-/// pay screen rather than move on.
+/// pay screen rather than move on, saying why the way `fault` implies.
 async fn expect_fallback(
     ctx: &Context,
     actor: Actor,
     order: &OrderReference,
     wallet: &dyn AppWallet,
+    fault: WalletFault,
 ) -> Result<(), ScenarioError> {
     let session = ctx.actor(actor)?;
     let outcome = ctx
         .adapter
         .pay_with_connected_wallet(&session.device(ctx.ui_timeout), order)
         .await?;
-    if outcome == mortsom_app_contract::WalletPayment::FellBackToManual {
-        return Ok(());
+    judge_fallback(outcome, fault).map_err(|e| {
+        ScenarioError::product(format!(
+            "order {}: {} ({})",
+            order.id,
+            e.message,
+            describe_pay_attempts(wallet)
+        ))
+    })
+}
+
+/// The reason the app must give for a wallet that met `fault` (app#955).
+fn expected_reason(fault: WalletFault) -> WalletPayFailure {
+    match fault {
+        WalletFault::Silent => WalletPayFailure::Timeout,
+        WalletFault::Fail(code) => match code {
+            WalletErrorCode::InsufficientBalance => WalletPayFailure::InsufficientBalance,
+            WalletErrorCode::QuotaExceeded => WalletPayFailure::QuotaExceeded,
+            WalletErrorCode::Restricted => WalletPayFailure::Restricted,
+            WalletErrorCode::PaymentFailed => WalletPayFailure::PaymentFailed,
+            WalletErrorCode::Internal => WalletPayFailure::Other,
+        },
     }
-    Err(ScenarioError::product(format!(
-        "the app moved on from order {} although its wallet did not pay ({})",
-        order.id,
-        describe_pay_attempts(wallet)
-    )))
+}
+
+/// Whether the app answered a wallet that met `fault` as it must: back on
+/// its manual pay screen, telling the user why.
+fn judge_fallback(outcome: WalletPayment, fault: WalletFault) -> Result<(), ScenarioError> {
+    let expected = expected_reason(fault);
+    match outcome {
+        WalletPayment::FellBackToManual { reason: Some(r) } if r == expected => Ok(()),
+        WalletPayment::FellBackToManual { reason: Some(r) } => Err(ScenarioError::product(
+            format!("the app blamed its wallet's failure on {r:?}, expected {expected:?}"),
+        )),
+        WalletPayment::FellBackToManual { reason: None } => Err(ScenarioError::product(format!(
+            "the app fell back to manual payment without saying why (expected {expected:?})"
+        ))),
+        WalletPayment::Paid => Err(ScenarioError::product(
+            "the app moved on although its wallet did not pay",
+        )),
+    }
 }
 
 /// How the connected wallet disposed of every payment it was asked for.
@@ -246,7 +280,7 @@ mod tests {
     use mortsom_app_contract::OrderState;
 
     use super::*;
-    use crate::app_wallet::{WalletErrorCode, WalletRequest};
+    use crate::app_wallet::WalletRequest;
     use crate::test_support::{LoggedWallet, StateAdapter, context};
 
     fn pay(hash: &str, disposition: WalletDisposition) -> WalletRequest {
@@ -357,5 +391,47 @@ mod tests {
             mortsom_common::FailureCategory::AutomationContract,
             "{err}"
         );
+    }
+
+    #[test]
+    fn each_injected_fault_expects_the_reason_the_app_names_for_it() {
+        let expect = |f| expected_reason(f);
+
+        assert_eq!(
+            expect(WalletFault::Fail(WalletErrorCode::InsufficientBalance)),
+            WalletPayFailure::InsufficientBalance
+        );
+        assert_eq!(
+            expect(WalletFault::Fail(WalletErrorCode::QuotaExceeded)),
+            WalletPayFailure::QuotaExceeded
+        );
+        assert_eq!(
+            expect(WalletFault::Fail(WalletErrorCode::Restricted)),
+            WalletPayFailure::Restricted
+        );
+        assert_eq!(
+            expect(WalletFault::Fail(WalletErrorCode::PaymentFailed)),
+            WalletPayFailure::PaymentFailed
+        );
+        assert_eq!(
+            expect(WalletFault::Fail(WalletErrorCode::Internal)),
+            WalletPayFailure::Other
+        );
+        assert_eq!(expect(WalletFault::Silent), WalletPayFailure::Timeout);
+    }
+
+    #[test]
+    fn a_fallback_must_name_the_reason_the_wallet_gave() {
+        let fault = WalletFault::Fail(WalletErrorCode::InsufficientBalance);
+        let fell = |reason| WalletPayment::FellBackToManual { reason };
+
+        assert!(judge_fallback(fell(Some(WalletPayFailure::InsufficientBalance)), fault).is_ok());
+        let silent = judge_fallback(fell(None), fault).unwrap_err();
+        assert_eq!(silent.category, mortsom_common::FailureCategory::Product);
+        assert!(silent.message.contains("without saying why"), "{silent}");
+        let wrong = judge_fallback(fell(Some(WalletPayFailure::Timeout)), fault).unwrap_err();
+        assert_eq!(wrong.category, mortsom_common::FailureCategory::Product);
+        assert!(wrong.message.contains("Timeout"), "{wrong}");
+        assert!(judge_fallback(WalletPayment::Paid, fault).is_err());
     }
 }

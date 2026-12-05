@@ -467,7 +467,10 @@ pub async fn pay_hold_invoice(
             invoice: Some(Secret::new(invoice)),
         });
     }
-    if super::connected_wallet::pay(device, order).await? == WalletPayment::FellBackToManual {
+    if matches!(
+        super::connected_wallet::pay(device, order).await?,
+        WalletPayment::FellBackToManual { .. }
+    ) {
         return Err(AdapterError::product(
             "the app fell back to manual payment instead of paying from its connected wallet",
         ));
