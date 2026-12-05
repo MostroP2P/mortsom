@@ -6,7 +6,7 @@ use mortsom_app_contract::{AdapterError, DeviceContext, InvoiceSubmission, Order
 use mortsom_common::Secret;
 
 use super::orders::{ID_SETTLE, open_trade, verify_order_id};
-use super::{SCREEN_POLL, expect, label, present, tap, type_into};
+use super::{SCREEN_POLL, expect, label, label_if_present, present, tap, type_into};
 use crate::selectors::Ids;
 
 /// Whether the typed invoice is still in the field and submit accepts a
@@ -278,21 +278,8 @@ async fn typed(device: &DeviceContext<'_>, invoice: &Secret) -> Result<bool, Ada
 /// look can be gone by the read. A failed read of a readout that has left
 /// is no word yet; one that is still there is a real failure.
 async fn check_word(device: &DeviceContext<'_>) -> Result<Option<String>, AdapterError> {
-    if !present(device, Ids::INVOICE_CHECK).await? {
-        return Ok(None);
-    }
-    let word = match device.ui.label_of(Ids::INVOICE_CHECK).await {
-        Ok(word) => word,
-        Err(_) if !present(device, Ids::INVOICE_CHECK).await? => return Ok(None),
-        Err(e) => {
-            return Err(AdapterError::infrastructure(format!(
-                "read `{}`: {e}",
-                Ids::INVOICE_CHECK
-            )));
-        }
-    };
-    let word = word.trim().to_owned();
-    Ok((!word.is_empty()).then_some(word))
+    let word = label_if_present(device, Ids::INVOICE_CHECK).await?;
+    Ok(word.map(|w| w.trim().to_owned()).filter(|w| !w.is_empty()))
 }
 
 async fn submit_enabled(device: &DeviceContext<'_>) -> Result<bool, AdapterError> {
