@@ -27,7 +27,7 @@ pub struct RelayConfig {
 }
 
 fn default_relay_image() -> String {
-    "scsibug/nostr-rs-relay:latest".to_owned()
+    "scsibug/nostr-rs-relay:0.10.0".to_owned()
 }
 fn default_container_prefix() -> String {
     "mortsom-relay".to_owned()

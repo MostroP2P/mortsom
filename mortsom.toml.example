@@ -19,7 +19,7 @@ mostro_pubkey = "env:MORTSOM_MOSTRO_PUBKEY"
 timeout_secs = 30                 # bounded wait for one UI interaction
 
 [relay]
-docker_image = "scsibug/nostr-rs-relay:latest"
+docker_image = "scsibug/nostr-rs-relay:0.10.0"
 container_name_prefix = "mortsom-relay"
 host_port = 7500                  # the stack relay; `relay smoke` allocates a free one from here
 container_port = 8080

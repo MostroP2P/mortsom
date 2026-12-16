@@ -228,7 +228,7 @@ mod tests {
     fn run_args_follow_docker_cli_order() {
         let spec = ContainerSpec {
             name: "mortsom-relay-r1".into(),
-            image: "scsibug/nostr-rs-relay:latest".into(),
+            image: "scsibug/nostr-rs-relay:0.10.0".into(),
             ports: vec![(7001, 8080)],
             volumes: vec![(PathBuf::from("/tmp/data"), "/usr/src/app/db".into())],
             env: [("RUST_LOG".to_owned(), "info".to_owned())]
@@ -256,7 +256,7 @@ mod tests {
                 "RUST_LOG=info",
                 "--label",
                 "mortsom.run=r1",
-                "scsibug/nostr-rs-relay:latest"
+                "scsibug/nostr-rs-relay:0.10.0"
             ]
         );
     }
