@@ -110,7 +110,9 @@ services:
   # (10001-10003) or Ortsom's regtest stack (7000 and 10001-10004) publish,
   # so this stack runs beside either of them on one host.
   relay:
-    image: scsibug/nostr-rs-relay:latest
+    # Pinned, not `latest`: Compose pulls a `latest` image again even when
+    # it is present, which would undo the CI pre-pull (app-e2e.yml).
+    image: scsibug/nostr-rs-relay:0.10.0
     volumes:
       - ./relay-config.toml:/usr/src/app/config.toml:ro
     ports:
