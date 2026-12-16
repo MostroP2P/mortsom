@@ -110,6 +110,10 @@ jobs:
           tool: cargo-expand@${{ env.CARGO_EXPAND_VERSION }},flutter_rust_bridge_codegen@${{ env.FRB_VERSION }}
       - name: Build Mortsom
         run: cargo build --release --locked -p mortsom-coordinator --bin mortsom
+      - name: Docker Hub mirror
+        # Docker Hub refuses GitHub-hosted runners at times; the mirror needs
+        # no credentials, so the job still holds no secret.
+        run: ci/github/docker-hub-mirror.sh
       - name: Regtest stack
         run: |
           if [ "$BOND" = true ]; then

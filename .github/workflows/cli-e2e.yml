@@ -52,6 +52,10 @@ jobs:
           save-if: ${{ github.event_name == 'schedule' }}
       - name: Build Mortsom
         run: cargo build --release --locked -p mortsom-coordinator --bin mortsom
+      - name: Docker Hub mirror
+        # Docker Hub refuses GitHub-hosted runners at times; the mirror needs
+        # no credentials, so the job still holds no secret.
+        run: ci/github/docker-hub-mirror.sh
       - name: Regtest stack
         # The bond family needs a bonded daemon, and every other family is
         # skipped on one.
